@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# sekai-preset <name|random|--auto|--restore>: wear a SekaiPop desktop preset, then switch
+# the folder-only icon theme (places/ in Dolphin, GTK, Qt) while keeping system/app icons
+# on breeze-dark (via each sekai-folder-* theme's Inherits=breeze-dark,...).
+
+declare -A ICONS=(
+  [goc]=sekai-folder-goc
+  [do]=sekai-folder-do
+  [min]=sekai-folder-min
+  [den]=sekai-folder-den
+  [canh2d]=sekai-folder-canh2d
+  [nui-hoang-hon]=sekai-folder-nui-hoang-hon
+  [cay-co-thu]=sekai-folder-cay-co-thu
+  [bien-dem]=sekai-folder-bien-dem
+  [thao-nguyen]=sekai-folder-thao-nguyen
+  [dao-may]=sekai-folder-dao-may
+  [ben-hoang-hon]=sekai-folder-ben-hoang-hon
+)
+
+declare -A LABELS=(
+  [goc]="Hoa sương"
+  [do]="Tàn lửa"
+  [min]="Hành tinh mộng"
+  [den]="Mặt nước lặng"
+  [canh2d]="Trời hạ"
+  [nui-hoang-hon]="Cân Đẩu Vân"
+  [cay-co-thu]="Rừng thì thầm"
+  [bien-dem]="Sóng sao"
+  [thao-nguyen]="Nắng xuyên rừng"
+  [dao-may]="Đảo ngủ quên"
+  [ben-hoang-hon]="Bến chiều"
+)
+
+ALL_PRESETS=(
+  goc do min den canh2d
+  nui-hoang-hon cay-co-thu bien-dem thao-nguyen dao-may ben-hoang-hon
+)
+
+Q="qs -c sekaipop ipc call"
+SETTER="$HOME/.config/quickshell/sekaipop/scripts/theming/icon-cursor.sh"
+STATE_DIR="$HOME/.local/state"
+STATE_ICONS="$STATE_DIR/sekai-preset-icons"
+STATE_CUR="$STATE_DIR/sekai-preset-current"
+
+pick_random() {
+  local cur=""
+  [ -f "$STATE_CUR" ] && cur="$(cat "$STATE_CUR" 2>/dev/null || true)"
+  local pool=()
+  for p in "${ALL_PRESETS[@]}"; do
+    [ "$p" = "$cur" ] && continue
+    pool+=("$p")
+  done
+  [ "${#pool[@]}" -eq 0 ] && pool=("${ALL_PRESETS[@]}")
+  printf '%s\n' "${pool[@]}" | shuf -n1
+}
+
+if [ "$1" = "--restore" ]; then
+  [ -f "$STATE_ICONS" ] && sh "$SETTER" icons "$(cat "$STATE_ICONS")"
+  exit 0
+fi
+
+if [ "$1" = "--auto" ]; then
+  for _ in $(seq 1 40); do
+    $Q presets list >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+  sleep 1
+  exec "$0" random
+fi
+
+name="${1:?usage: sekai-preset <name|random|--auto|--restore>}"
+is_random=0
+if [ "$name" = "random" ]; then
+  is_random=1
+  name="$(pick_random)"
+fi
+
+# keep text readable (dark ink on light accents); fixes new presets too
+# (see ~/.config/sekaipop/AGENTS.md). The shell only re-reads preset files after one of its
+# own jobs (and never for the preset being worn), so when the fixer changed the file the
+# shell is restarted to read it fresh. That only happens the first time a preset is fixed.
+fixed="$("$HOME/.local/bin/sekai-preset-fix" "$name" 2>/dev/null)"
+if [ -n "$fixed" ]; then
+  pkill -f '^qs -c sekaipop$'
+  sleep 0.5
+  setsid qs -c sekaipop >/dev/null 2>&1 < /dev/null &
+  for _ in $(seq 1 40); do $Q presets list >/dev/null 2>&1 && break; sleep 0.5; done
+  sleep 2
+fi
+
+$Q presets apply "$name" || exit 1
+mkdir -p "$STATE_DIR"
+printf '%s\n' "$name" > "$STATE_CUR"
+
+icon="${ICONS[$name]:-}"
+sleep 3   # let the preset's own (shell) icon job finish first
+if [ -n "$icon" ]; then
+  sh "$SETTER" icons "$icon" >/dev/null 2>&1
+  printf '%s\n' "$icon" > "$STATE_ICONS"
+fi
+
+label="${LABELS[$name]:-$name}"
+if [ "$is_random" -eq 1 ]; then
+  notify-send -a SekaiPop "Ngẫu nhiên: $label" "${icon:+Folder: $icon}" 2>/dev/null || true
+else
+  notify-send -a SekaiPop "$label" "${icon:+Folder: $icon}" 2>/dev/null || true
+fi

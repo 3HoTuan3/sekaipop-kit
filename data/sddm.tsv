@@ -1,0 +1,13 @@
+# name	theme	config	description
+simple	simple-sddm-2	theme.conf	Mắt tím (mặc định)
+pixel_sakura	sddm-astronaut-theme	Themes/pixel_sakura.conf	Phố hoa đào (nền động)
+astronaut	sddm-astronaut-theme	Themes/astronaut.conf	Lạc giữa ngân hà
+black_hole	sddm-astronaut-theme	Themes/black_hole.conf	Chân trời sự kiện
+cyberpunk	sddm-astronaut-theme	Themes/cyberpunk.conf	Đêm neon đỏ
+hyprland_kath	sddm-astronaut-theme	Themes/hyprland_kath.conf	Trạm pixel xanh (nền động)
+japanese_aesthetic	sddm-astronaut-theme	Themes/japanese_aesthetic.conf	Tranh lụa
+post-apocalyptic_hacker	sddm-astronaut-theme	Themes/post-apocalyptic_hacker.conf	Tín hiệu cuối
+rei	silent	configs/rei.conf	Rei (nền động)
+ken	silent	configs/ken.conf	Kaneki (nền động)
+silvia	silent	configs/silvia.conf	Silvia trắng (nền động)
+smoky	silent	configs/default.conf	Rừng sương

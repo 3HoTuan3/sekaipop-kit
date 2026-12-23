@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Pick a SekaiPop preset from a grid of preview cards, then wear it (with its folder icon set).
+P="$HOME/.local/share/sekaipop/preset-previews"
+entries=(
+  "random|Ngẫu nhiên"
+  "do|Tàn lửa"
+  "min|Hành tinh mộng"
+  "den|Mặt nước lặng"
+  "canh2d|Trời hạ"
+  "nui-hoang-hon|Cân Đẩu Vân"
+  "cay-co-thu|Rừng thì thầm"
+  "bien-dem|Sóng sao"
+  "thao-nguyen|Nắng xuyên rừng"
+  "dao-may|Đảo ngủ quên"
+  "ben-hoang-hon|Bến chiều"
+  "goc|Hoa sương"
+)
+idx=$(for e in "${entries[@]}"; do
+        n=${e%%|*}; l=${e#*|}
+        printf '%s\0icon\x1f%s\n' "$l" "$P/$n.png"
+      done | rofi -dmenu -i -show-icons -no-custom -format i -p "Preset" \
+                  -theme "$HOME/.config/rofi/sekai-preset.rasi")
+[ -z "$idx" ] && exit 0
+chosen="${entries[$idx]%%|*}"
+[ -z "$chosen" ] && exit 0
+exec "$HOME/.local/bin/sekai-preset" "$chosen"

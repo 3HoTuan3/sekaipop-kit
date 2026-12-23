@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# install.sh [--yes] [--sddm NAME|none] [--no-deps]
+# SekaiPop + these changes, presets, folder icons, keybinds and an SDDM login screen.
+#   --yes         no questions
+#   --sddm NAME   login screen: simple (default), another from bin/sekai-sddm --list, or none
+#   --no-deps     install no packages
+# Run as a normal user on Arch / CachyOS / EndeavourOS. Your old configs are kept as backups.
+set -euo pipefail
+
+SEKAIPOP_REPO=https://github.com/Blapples/SekaiPop.git
+SEKAIPOP_COMMIT=5234432ba51d054a8505fe3516b316bdecf2494e   # the version the patch was made for
+KIT=$(cd "$(dirname "$0")" && pwd)
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+SOURCE=${XDG_CACHE_HOME:-$HOME/.cache}/sekaipop-kit/SekaiPop
+BIN=$HOME/.local/bin
+WALLPAPERS=$HOME/Pictures/Wallpapers
+PRESETS=$CONFIG/sekaipop/presets
+PREVIEWS=$DATA/sekaipop/preset-previews
+BACKUP=$CONFIG/sekaipop-kit-backup-$(date +%Y%m%d-%H%M%S)
+
+yes=0 deps=1 sddm=simple
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --yes) yes=1 ;;
+        --no-deps) deps=0 ;;
+        --sddm) shift; sddm=${1:?--sddm needs a name} ;;
+        -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+        *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+step() { printf '\n\e[1;36m== %s\e[0m\n' "$1"; }
+warn() { printf '\e[33m! %s\e[0m\n' "$1"; }
+die() { printf '\e[31mx %s\e[0m\n' "$1" >&2; exit 1; }
+
+# Copy a file over an existing one, keeping the old one when it differs.
+put() { # put <source> <destination>
+    if [ -f "$2" ] && ! cmp -s "$1" "$2"; then
+        mkdir -p "$BACKUP$(dirname "${2#"$HOME"}")"
+        cp -a "$2" "$BACKUP${2#"$HOME"}"
+    fi
+    install -D -m "$(stat -c %a "$1")" "$1" "$2"
+}
+
+check_system() {
+    [ "$(id -u)" != 0 ] || die "Chạy bằng user thường, đừng dùng root."
+    command -v pacman >/dev/null || die "Kit này chỉ hỗ trợ Arch và các distro dựa trên Arch."
+    command -v git >/dev/null || sudo pacman -S --needed --noconfirm git
+}
+
+install_shell() {
+    step "1/5 SekaiPop (tải từ GitHub gốc, commit ${SEKAIPOP_COMMIT:0:7}) + bản vá"
+    mkdir -p "$(dirname "$SOURCE")"
+    [ -d "$SOURCE/.git" ] || git clone -q "$SEKAIPOP_REPO" "$SOURCE"
+    git -C "$SOURCE" cat-file -e "$SEKAIPOP_COMMIT" 2>/dev/null || git -C "$SOURCE" fetch -q origin
+    git -C "$SOURCE" checkout -q --force --detach "$SEKAIPOP_COMMIT"
+    git -C "$SOURCE" clean -qfd
+    git -C "$SOURCE" apply --whitespace=nowarn "$KIT/patches/sekaipop.patch"
+    local options=(--hypr full --kitty keep)
+    [ "$yes" = 1 ] && options+=(--yes)
+    [ "$deps" = 0 ] && options+=(--no-deps)
+    "$SOURCE/install.sh" "${options[@]}" || warn "Installer của SekaiPop báo lỗi ở trên; vẫn cài tiếp phần còn lại."
+    [ -f "$CONFIG/quickshell/sekaipop/shell.qml" ] || die "SekaiPop chưa được cài."
+}
+
+install_packages() {
+    step "2/5 Gói cần thêm"
+    if [ "$deps" = 0 ]; then echo "Bỏ qua (--no-deps)"; return; fi
+    sudo pacman -S --needed --noconfirm rofi imagemagick breeze-icons libnotify curl zstd matugen
+}
+
+download_wallpaper() { # download_wallpaper <file> <url> <sha256>
+    local target=$WALLPAPERS/$1
+    if [ -f "$target" ] && echo "$3  $target" | sha256sum --quiet -c - 2>/dev/null; then return 0; fi
+    mkdir -p "$(dirname "$target")"
+    curl -fsSL --retry 3 -o "$target.part" "$2" && echo "$3  $target.part" | sha256sum --quiet -c - || {
+        rm -f "$target.part"
+        return 1
+    }
+    mv "$target.part" "$target"
+}
+
+install_preset() { # install_preset <name> <wallpaper file>
+    local rendered
+    rendered=$(mktemp)
+    sed "s|@HOME@|$HOME|g" "$KIT/presets/$1.json" > "$rendered"
+    chmod 644 "$rendered"
+    put "$rendered" "$PRESETS/$1.json"
+    rm -f "$rendered"
+    magick -quiet "$2" -resize 480x270^ -gravity center -extent 480x270 "$PREVIEWS/$1.png"
+}
+
+install_presets() {
+    step "3/5 Preset, hình nền, icon thư mục"
+    mkdir -p "$PRESETS" "$PREVIEWS" "$DATA/icons"
+    tar --zstd -xf "$KIT/icons/sekai-folders.tar.zst" -C "$DATA/icons"
+
+    local default=$WALLPAPERS/default-wallpaper.png preset file url sha256
+    cp "$SOURCE/sekaipop/assets/images/default-wallpaper.png" "$default"
+    install_preset goc "$default"
+
+    while IFS=$'\t' read -r preset file url sha256 _; do
+        echo "  $preset"
+        if download_wallpaper "$file" "$url" "$sha256"; then
+            install_preset "$preset" "$WALLPAPERS/$file"
+        else
+            warn "Không tải được hình của '$preset' ($url); bỏ qua preset này. Chạy lại để thử lại."
+        fi
+    done < <(grep -v '^#' "$KIT/data/wallpapers.tsv")
+
+    montage "$PREVIEWS"/{canh2d,do,dao-may,cay-co-thu}.png -tile 2x2 -geometry 240x135+0+0 "$PREVIEWS/random.png" 2>/dev/null \
+        || cp "$PREVIEWS/goc.png" "$PREVIEWS/random.png"
+    [ -f "$CONFIG/sekaipop/settings.json" ] || install -D -m 644 "$KIT/data/settings.json" "$CONFIG/sekaipop/settings.json"
+}
+
+install_desktop() {
+    step "4/5 Phím tắt, Alt+Tab, menu preset"
+    local script file
+    for script in "$KIT"/bin/*; do put "$script" "$BIN/${script##*/}"; done
+    put "$KIT/data/sddm.tsv" "$DATA/sekaipop-kit/sddm.tsv"
+    put "$KIT/quickshell/alttab.qml" "$CONFIG/quickshell/alttab/shell.qml"
+    put "$KIT/rofi/sekai-preset.rasi" "$CONFIG/rofi/sekai-preset.rasi"
+    for file in "$KIT"/hypr/custom/*.lua; do put "$file" "$CONFIG/hypr/custom/${file##*/}"; done
+}
+
+install_login_screen() {
+    step "5/5 Màn hình đăng nhập SDDM"
+    case "$sddm" in
+        none) echo "Bỏ qua. Cài sau bằng: sekai-sddm" ;;
+        *) "$KIT/bin/sekai-sddm" "$sddm" || warn "Chưa cài được SDDM theme; thử lại bằng: sekai-sddm" ;;
+    esac
+}
+
+check_system
+install_shell
+install_packages
+install_presets
+install_desktop
+install_login_screen
+
+step "Xong"
+[ -d "$BACKUP" ] && echo "File cũ của bạn: $BACKUP"
+echo "Đăng xuất, chọn phiên 'Hyprland' (không phải uwsm) rồi đăng nhập lại."
+echo "Super+T: menu preset   Super+F9: ngẫu nhiên   Super+/: mọi phím tắt   sekai-sddm: đổi màn hình đăng nhập"

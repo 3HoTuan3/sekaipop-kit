@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""Terminate the active Hyprland window's full process tree (and matching game prefix processes).
+
+Unlike `closewindow` (which may hide to tray) or killing a single PID (which leaves
+Wine/Proton/umu/reaper child and `wineserver` processes running in Steam/Heroic),
+this walks to the app/game launch root and terminates the whole tree plus any
+daemonized sibling processes sharing the same game/Wine prefix environment.
+
+Modes:
+  (none)        terminate the active window's process tree        (Super+Shift+Q)
+  --smart       only close the window, except Steam games and
+                Discord, which are terminated                      (Super+Q)
+  --smart --dry-run   print what --smart would do for every open window
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+PROTECTED_COMMS = {
+    "Hyprland",
+    "start-hyprland",
+    "systemd",
+    "init",
+    "dbus-daemon",
+    "dbus-broker",
+    "dbus-broker-lau",  # dbus-broker-launch (15-char stat comm)
+    "qs",
+    "quickshell",
+    "Xwayland",
+    "pipewire",
+    "wireplumber",
+}
+
+PERSISTENT_LAUNCHERS = {
+    "steam",
+    "steamwebhelper",
+    "heroic",
+    "lutris",
+    "bottles",
+}
+
+SHELL_AND_TERM_COMMS = {
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "dash",
+    "ksh",
+    "tcsh",
+    "nu",
+    "elvish",
+    "xonsh",
+    "tmux",
+    "screen",
+    "kitty",
+    "alacritty",
+    "foot",
+    "wezterm",
+    "wezterm-gui",
+    "ghostty",
+    "konsole",
+    "gnome-terminal-",
+    "xterm",
+}
+
+STEAM_STACK_COMMS = {
+    "steam",
+    "steamwebhelper",
+    "pv-adverb",
+    "srt-bwrap",
+    "srt-client-cont",
+}
+
+GAME_ENV_KEYS = (
+    "STEAM_COMPAT_DATA_PATH",
+    "WINEPREFIX",
+    "SteamAppId",
+    "SteamGameId",
+    "GAMEID",
+    "UMU_ID",
+    "HEROIC_APP_NAME",
+)
+
+
+# --smart: windows of these classes are terminated instead of closed.
+# Steam games with any other class are recognised by Steam's `reaper` ancestor.
+KILL_CLASS_RE = re.compile(r"^(discord|vesktop|steam_app_.+)$", re.IGNORECASE)
+
+
+def hypr_json(cmd: str):
+    out = subprocess.check_output(
+        ["hyprctl", cmd, "-j"], stderr=subprocess.DEVNULL, timeout=2
+    )
+    return json.loads(out.decode("utf-8", errors="replace"))
+
+
+def should_terminate(win: dict, procs: dict[int, tuple[int, str]]) -> bool:
+    if KILL_CLASS_RE.match(win.get("class") or "") or KILL_CLASS_RE.match(
+        win.get("initialClass") or ""
+    ):
+        return True
+    pid = win.get("pid")
+    if pid not in procs or procs[pid][1] in PERSISTENT_LAUNCHERS:
+        return False
+    for anc in get_ancestors(pid, procs)[1:]:
+        comm = procs[anc][1]
+        if comm == "reaper":
+            return True
+        if comm in PERSISTENT_LAUNCHERS or comm in PROTECTED_COMMS:
+            return False
+    return False
+
+
+def close_window(address: str) -> None:
+    """Ask one specific window to close (by address, so a focus change can't hit another)."""
+    subprocess.run(
+        ["hyprctl", "dispatch", f'hl.dsp.window.close({{ window = "address:{address}" }})'],
+        stdout=subprocess.DEVNULL,
+        timeout=2,
+    )
+
+
+def smart_close(dry_run: bool) -> bool:
+    """Close the active window. Returns True when it should be terminated instead."""
+    procs = read_proc_table(os.getuid())
+    if dry_run:
+        for win in hypr_json("clients"):
+            verdict = "TERMINATE" if should_terminate(win, procs) else "close"
+            print(f"{verdict:9}  {win.get('class')}  pid={win.get('pid')}")
+        return False
+    win = hypr_json("activewindow")
+    if not win or not win.get("address"):
+        return False
+    if should_terminate(win, procs):
+        return True
+    close_window(win["address"])
+    return False
+
+
+def get_active_window_pid() -> int | None:
+    try:
+        out = subprocess.check_output(
+            ["hyprctl", "activewindow", "-j"],
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+        data = json.loads(out.decode("utf-8", errors="replace"))
+        pid = data.get("pid")
+        if isinstance(pid, int) and pid > 1:
+            return pid
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        pass
+    return None
+
+
+def read_proc_table(uid: int) -> dict[int, tuple[int, str]]:
+    """Return {pid: (ppid, comm)} for all processes owned by `uid`."""
+    procs: dict[int, tuple[int, str]] = {}
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return procs
+
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        proc_dir = f"/proc/{pid}"
+        try:
+            if os.stat(proc_dir).st_uid != uid:
+                continue
+            with open(f"{proc_dir}/stat", "rb") as f:
+                stat = f.read().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+
+        lparen = stat.find("(")
+        rparen = stat.rfind(")")
+        if lparen == -1 or rparen == -1:
+            continue
+        comm = stat[lparen + 1 : rparen]
+        rest = stat[rparen + 2 :].split()
+        if len(rest) < 2:
+            continue
+        try:
+            ppid = int(rest[1])
+        except ValueError:
+            continue
+        procs[pid] = (ppid, comm)
+    return procs
+
+
+def read_proc_env(pid: int) -> dict[str, str]:
+    env: dict[str, str] = {}
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            raw = f.read()
+    except OSError:
+        return env
+    for item in raw.split(b"\0"):
+        if b"=" not in item:
+            continue
+        k, v = item.split(b"=", 1)
+        key = k.decode("utf-8", errors="replace")
+        if key in GAME_ENV_KEYS:
+            val = v.decode("utf-8", errors="replace")
+            if val and val != "0":
+                env[key] = val
+    return env
+
+
+def in_background_service(pid: int) -> bool:
+    """True if `pid` runs inside a systemd *service* unit that is not a desktop app
+    (any user daemon). Such daemons may spawn windows (a crawler's browser,
+    a folder opened via xdg-open); closing that window must never walk up into the
+    daemon itself. Desktop apps live in session-N.scope / app-*.scope / app-*.service."""
+    try:
+        with open(f"/proc/{pid}/cgroup") as f:
+            path = f.read().strip().rsplit("::", 1)[-1]
+    except OSError:
+        return False
+    unit = path.rstrip("/").rsplit("/", 1)[-1]
+    return unit.endswith(".service") and not unit.startswith("app-")
+
+
+def get_ancestors(start_pid: int, procs: dict[int, tuple[int, str]]) -> list[int]:
+    chain: list[int] = []
+    seen: set[int] = set()
+    cur = start_pid
+    while cur > 1 and cur in procs and cur not in seen:
+        seen.add(cur)
+        chain.append(cur)
+        cur = procs[cur][0]
+    return chain
+
+
+def get_descendants(roots: set[int], procs: dict[int, tuple[int, str]]) -> set[int]:
+    children: dict[int, list[int]] = {}
+    for p, (ppid, _) in procs.items():
+        children.setdefault(ppid, []).append(p)
+
+    result: set[int] = set()
+    stack = list(roots)
+    while stack:
+        cur = stack.pop()
+        if cur in result:
+            continue
+        result.add(cur)
+        stack.extend(children.get(cur, ()))
+    return result
+
+
+def find_root_pid(
+    pid: int,
+    procs: dict[int, tuple[int, str]],
+    self_ancestors: set[int],
+) -> tuple[int, bool]:
+    """Find the safest root PID for the active window.
+
+    Returns (root_pid, is_persistent_launcher).
+    """
+    _, comm = procs[pid]
+
+    # Active window is a persistent launcher itself (Steam, Heroic, Lutris, Bottles).
+    if comm in PERSISTENT_LAUNCHERS:
+        allowed = STEAM_STACK_COMMS if comm in {"steam", "steamwebhelper"} else {comm}
+        cur = pid
+        while cur in procs:
+            ppid, _ = procs[cur]
+            if ppid <= 1 or ppid in self_ancestors or ppid not in procs or in_background_service(ppid):
+                break
+            _, pcomm = procs[ppid]
+            if pcomm in PROTECTED_COMMS or pcomm not in allowed:
+                break
+            cur = ppid
+        return cur, True
+
+    # Steam game launched via Steam's per-game `reaper` subreaper.
+    ancestors = get_ancestors(pid, procs)
+    reaper_pid: int | None = None
+    for anc in ancestors[1:]:
+        if anc in self_ancestors or in_background_service(anc):
+            break
+        _, acomm = procs[anc]
+        if acomm in PROTECTED_COMMS or acomm in PERSISTENT_LAUNCHERS:
+            break
+        if acomm == "reaper":
+            reaper_pid = anc
+    if reaper_pid is not None:
+        return reaper_pid, False
+
+    # Heroic games, Wine apps, and normal desktop apps: walk up until a boundary.
+    cur = pid
+    while cur in procs:
+        ppid, _ = procs[cur]
+        if ppid <= 1 or ppid in self_ancestors or ppid not in procs or in_background_service(ppid):
+            break
+        _, pcomm = procs[ppid]
+        if pcomm in PROTECTED_COMMS or pcomm in PERSISTENT_LAUNCHERS:
+            break
+        if pcomm in SHELL_AND_TERM_COMMS:
+            # Include a `sh`/`bash` wrapper only when spawned directly by a game launcher.
+            if pcomm in {"sh", "bash"} and ppid in procs:
+                gppid = procs[ppid][0]
+                if gppid in procs and procs[gppid][1] in PERSISTENT_LAUNCHERS:
+                    cur = ppid
+                    continue
+            break
+        cur = ppid
+
+    return cur, False
+
+
+def collect_targets(
+    root_pid: int,
+    is_launcher: bool,
+    procs: dict[int, tuple[int, str]],
+    self_ancestors: set[int],
+    match_env: dict[str, str],
+) -> set[int]:
+    roots: set[int] = {root_pid} if root_pid in procs else set()
+
+    if not is_launcher and match_env:
+        for p, (_, pcomm) in procs.items():
+            if (
+                p in self_ancestors
+                or pcomm in PROTECTED_COMMS
+                or pcomm in PERSISTENT_LAUNCHERS
+                or pcomm in SHELL_AND_TERM_COMMS
+            ):
+                continue
+            penv = read_proc_env(p)
+            if any(penv.get(k) == v for k, v in match_env.items()):
+                roots.add(p)
+
+    targets = get_descendants(roots, procs)
+    return {
+        p
+        for p in targets
+        if p > 1
+        and p not in self_ancestors
+        and procs.get(p, (0, ""))[1] not in PROTECTED_COMMS
+        and (is_launcher or procs.get(p, (0, ""))[1] not in PERSISTENT_LAUNCHERS)
+    }
+
+
+def signal_pids(pids: set[int], sig: int) -> None:
+    for p in pids:
+        try:
+            os.kill(p, sig)
+        except OSError:
+            pass
+
+
+def any_alive(pids: set[int]) -> bool:
+    for p in pids:
+        try:
+            os.kill(p, 0)
+            return True
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            return True
+    return False
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if "--smart" in args and not smart_close("--dry-run" in args):
+        return 0
+
+    pid = get_active_window_pid()
+    if pid is None:
+        return 0
+
+    uid = os.getuid()
+    procs = read_proc_table(uid)
+    if pid not in procs:
+        return 0
+
+    self_ancestors = set(get_ancestors(os.getpid(), procs))
+    if pid in self_ancestors or procs[pid][1] in PROTECTED_COMMS:
+        return 0
+
+    root_pid, is_launcher = find_root_pid(pid, procs, self_ancestors)
+
+    match_env: dict[str, str] = {}
+    if not is_launcher:
+        match_env.update(read_proc_env(root_pid))
+        match_env.update(read_proc_env(pid))
+
+    targets = collect_targets(
+        root_pid, is_launcher, procs, self_ancestors, match_env
+    )
+    if not targets:
+        return 0
+
+    signal_pids(targets, signal.SIGTERM)
+
+    # Give the app up to 2s to flush state and exit cleanly before force-killing.
+    for _ in range(20):
+        if not any_alive(targets):
+            return 0
+        time.sleep(0.1)
+
+    # Re-scan once before SIGKILL to catch any crash reporter or child spawned during exit.
+    procs_now = read_proc_table(uid)
+    targets |= collect_targets(
+        root_pid, is_launcher, procs_now, self_ancestors, match_env
+    )
+    targets = {
+        p
+        for p in targets
+        if p > 1
+        and p not in self_ancestors
+        and procs_now.get(p, (0, ""))[1] not in PROTECTED_COMMS
+        and (is_launcher or procs_now.get(p, (0, ""))[1] not in PERSISTENT_LAUNCHERS)
+    }
+
+    signal_pids(targets, signal.SIGKILL)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

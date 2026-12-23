@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""sekai-preset-fix [name ...|--all] [--dry-run]
+
+Keeps SekaiPop matugen presets readable: the bar/dock text ("border" = matugen dark
+primary_container) sits on a gradient of accent A -> B (matugen.pinA / pinB, or matugen's
+own light primary / tertiary). The shell is designed as dark ink on light accents, so:
+
+  1. if matugen.contrast makes the ink too light (luminance > 0.10), the contrast key is
+     dropped so the ink goes back to a dark tone;
+  2. every pinned accent is lightened (same hue, same saturation) until it has at least
+     MIN_CONTRAST against the ink.
+
+Run by sekai-preset before every apply, so new presets are fixed automatically.
+Rules for agents: ~/.config/sekaipop/AGENTS.md
+Presets live in ~/.config/sekaipop/presets/<name>.json; non-matugen ones are skipped.
+"""
+import colorsys
+import glob
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+MIN_CONTRAST = 7.0
+MAX_INK_LUM = 0.10
+PRESETS = os.path.expanduser("~/.config/sekaipop/presets")
+TEMPLATE = os.path.expanduser(
+    "~/.config/quickshell/sekaipop/scripts/theming/matugen-template.json")
+
+
+def lum(h):
+    h = h.lstrip("#")
+    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    c = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def contrast(a, b):
+    la, lb = sorted([lum(a), lum(b)])
+    return (lb + 0.05) / (la + 0.05)
+
+
+def lighten_until(hexc, ink):
+    r, g, b = (int(hexc.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    while contrast(hexc, ink) < MIN_CONTRAST and l < 0.97:
+        l = min(0.97, l + 0.02)
+        r, g, b = colorsys.hls_to_rgb(h, l, s)
+        hexc = "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+    return hexc
+
+
+def matugen_dark(img, scheme, contrast_val):
+    with tempfile.TemporaryDirectory() as td:
+        out, cfg = os.path.join(td, "c.json"), os.path.join(td, "c.toml")
+        with open(cfg, "w") as f:
+            f.write(f"[config]\n\n[templates.t]\ninput_path = '{TEMPLATE}'\noutput_path = '{out}'\n")
+        args = ["matugen", "image", img, "--config", cfg, "--mode", "dark",
+                "--type", scheme or "scheme-tonal-spot", "--source-color-index", "0", "--quiet"]
+        if contrast_val is not None:
+            args += ["--contrast", str(contrast_val)]
+        subprocess.run(args, capture_output=True, timeout=60)
+        with open(out) as f:
+            return json.load(f)["dark"]
+
+
+def fix(path, dry):
+    name = os.path.basename(path)[:-5]
+    with open(path) as f:
+        d = json.load(f)
+    if d.get("theme", {}).get("group") != "matugen":
+        return
+    s = d.setdefault("settings", {})
+    img = (d.get("wallpaper") or {}).get("default") or ""
+    if os.path.isdir(img):
+        imgs = sorted(glob.glob(os.path.join(img, "*")))
+        img = imgs[0] if imgs else ""
+    if not os.path.isfile(img):
+        print(f"{name}: wallpaper not found, skipped")
+        return
+    scheme = s.get("matugen.scheme")
+    dk = matugen_dark(img, scheme, s.get("matugen.contrast"))
+    changes = []
+    if s.get("matugen.contrast") is not None and lum(dk["primary_container"]) > MAX_INK_LUM:
+        changes.append(f"contrast {s['matugen.contrast']} -> removed")
+        del s["matugen.contrast"]
+        dk = matugen_dark(img, scheme, None)
+    ink = dk["primary_container"]
+    for key, auto in (("matugen.pinA", dk["primary"]), ("matugen.pinB", dk["tertiary"])):
+        cur = s.get(key)
+        if cur:
+            new = lighten_until(cur, ink)
+            if new != cur:
+                changes.append(f"{key[-4:]} {cur} -> {new}")
+                s[key] = new
+        elif contrast(auto, ink) < MIN_CONTRAST:
+            new = lighten_until(auto, ink)
+            changes.append(f"{key[-4:]} (auto {auto}) -> pinned {new}")
+            s[key] = new
+    if not changes:
+        return
+    print(f"{name}: " + ", ".join(changes) + ("  [dry-run]" if dry else ""))
+    if not dry:
+        # the shell keeps its parsed copy until _meta.saved changes
+        d.setdefault("_meta", {})["saved"] = int(time.time() * 1000)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, path)
+
+
+def main():
+    args = sys.argv[1:]
+    dry = "--dry-run" in args
+    names = [a for a in args if not a.startswith("--")]
+    if "--all" in args or not names:
+        paths = sorted(glob.glob(os.path.join(PRESETS, "*.json")))
+    else:
+        paths = [os.path.join(PRESETS, n + ".json") for n in names]
+    for p in paths:
+        if os.path.isfile(p):
+            try:
+                fix(p, dry)
+            except Exception as e:  # never block applying a preset
+                print(f"{os.path.basename(p)}: check failed ({e})", file=sys.stderr)
+
+
+main()

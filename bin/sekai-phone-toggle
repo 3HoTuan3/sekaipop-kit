@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Flip the SekaiPop phone between 2D (flat) and 2.5D (tilted).
+Q="qs -c sekaipop ipc call"
+if [ "$($Q options get quick.flat)" = 'quick.flat = true' ]; then $Q options set quick.flat false; else $Q options set quick.flat true; fi

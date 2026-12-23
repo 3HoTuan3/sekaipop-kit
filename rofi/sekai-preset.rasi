@@ -1,0 +1,15 @@
+* {
+    bg: #111317;  bg-alt: #1b1e25;  sel: #2c313c;  fg: #e6e6e6;  dim: #8a93a6;
+    background-color: transparent;  text-color: @fg;  font: "Google Sans Flex 12";
+}
+window   { width: 1330px; background-color: @bg; border: 2px; border-color: #3a3f4b; border-radius: 18px; padding: 18px; }
+mainbox  { children: [inputbar, listview]; spacing: 14px; }
+inputbar { children: [prompt, entry]; background-color: @bg-alt; border-radius: 10px; padding: 8px 12px; }
+prompt   { text-color: @dim; }
+entry    { placeholder: "gõ để lọc · Enter để áp · Esc để thoát"; placeholder-color: @dim; padding: 0 0 0 8px; }
+listview { columns: 6; lines: 3; spacing: 10px; scrollbar: false; fixed-height: true; flow: horizontal; }
+element  { orientation: vertical; padding: 8px; spacing: 6px; border-radius: 14px; background-color: transparent; border: 2px; border-color: transparent; }
+element normal.normal, element alternate.normal { background-color: transparent; text-color: @fg; }
+element selected.normal { background-color: @sel; border-color: #6b7385; text-color: #ffffff; }
+element-icon { size: 185px; background-color: transparent; }
+element-text { horizontal-align: 0.5; background-color: inherit; text-color: inherit; }
