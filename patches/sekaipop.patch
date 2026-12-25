@@ -247,45 +247,106 @@ index aa13f10..33de30f 100644
      { id: "desktopedit", group: "Shell", name: "Edit desktop", call: "desktopedit toggle" },
      { id: "focus", group: "Shell", name: "Toggle focus mode", call: "focus toggle" },
 diff --git a/sekaipop/modules/common/functions/QuickTiles.js b/sekaipop/modules/common/functions/QuickTiles.js
-index 993e2f0..5671969 100644
+index 993e2f0..fd5b477 100644
 --- a/sekaipop/modules/common/functions/QuickTiles.js
 +++ b/sekaipop/modules/common/functions/QuickTiles.js
-@@ -37,7 +37,6 @@ function isAction(id) {
+@@ -5,21 +5,12 @@
+ // (remembers the list, refuses an add that wouldn't fit) and
+ // QuickPanelFace.qml (draws it), so both agree on what "full" means.
+ //
+-// A tile is { id, size } with size "small", "big" or "long" — 1, 2 or 3
+-// columns wide. They flow left to right, wrapping when the next one wouldn't
+-// fit — the same 514px the old fixed rows spanned (five columns):
++// A tile is { id, size } on a grid of equal columns across 514px, as on a real phone: a
++// "small" one takes 1 column (icon only), a "big" one 2 (icon, name and status) and a "long"
++// one 3. They flow left to right and wrap when the next one has no room. Nothing is
++// stretched or centred, so the edges line up from row to row.
+ //
+-//   small   74 wide, 75 tall. 1 column. Icon only. Microphone / Speaker: a
+-//           mute button (the slider is what the bigger sizes add).
+-//   big    200 wide. 2 columns. Most buttons: icon + name + status (75 tall).
+-//          Microphone / Speaker: the volume slider (97 tall).
+-//   long   294 wide. 3 columns. The same as big, just longer: more room for
+-//          the name/status, a longer slider.
+-//
+-// A row is as tall as its tallest button (so a row with a slider is 97,
+-// and the other buttons in it sit centred against it); the grid can grow
+-// until maxHeight. The default list lands exactly on the old layout, plus
+-// Night Light and Game Mode on a third row.
++// The grid can grow until maxHeight.
+ 
+ // Every button that can live on the panel. Order here is only the order
+ // the "add" tray lists the unused ones in.
+@@ -37,33 +28,24 @@ function isAction(id) {
  var defaultTiles = [
      { id: "network", size: "big" },
      { id: "bluetooth", size: "big" },
 -    { id: "keepAwake", size: "small" },
      { id: "microphone", size: "big" },
      { id: "speaker", size: "big" },
-     { id: "notifications", size: "small" },
-@@ -63,7 +62,7 @@ var maxHeight = 380      // beyond this the notifications card would get too sho
- // so a 2-column row of two big buttons still leaves its right edge free.
+-    { id: "notifications", size: "small" },
++    { id: "notifications", size: "big" },
+     { id: "nightLight", size: "small" },
+     { id: "gameMode", size: "small" }
+ ]
+ 
+ var contentWidth = 514   // 67 .. 581 in the face's coordinates
+-var bigWidth = 200
+-var smallWidth = 74
+-var longWidth = 294      // big + a small's slot: long + big fills the 514 exactly
+ var gap = 20             // between buttons in a row
+ var rowGap = 12          // between rows
+ var baseHeight = 75
+-var sliderHeight = 97
+ var baseGridHeight = 184 // the old fixed layout: 75 + 12 + 97 — the panel's own layout assumes it
+ var maxHeight = 380      // beyond this the notifications card would get too short
+ 
+-// How many buttons a row may hold (edit mode's "Columns" setting), whatever
+-// their size. 5 is also the most that can physically fit — five small
+-// buttons fill 450 of the 514px, a sixth wouldn't — so the default of 5 is
+-// the old width-only flow. Fewer columns wrap sooner; widths don't change,
+-// so a 2-column row of two big buttons still leaves its right edge free.
++// How many columns the grid has (edit mode's "Columns" setting).
  var minColumns = 1
  var maxColumns = 5
 -var defaultColumns = 5
-+var defaultColumns = 3
++var defaultColumns = 4
  
  function clampColumns(columns) {
      var c = Math.round(Number(columns))
-@@ -86,7 +85,13 @@ function unitsOf(size) {
+@@ -76,19 +58,15 @@ function isSlider(id) {
+     return id === "microphone" || id === "speaker"
  }
  
- function heightOf(tile) {
+-function widthOf(size) {
+-    return size === "long" ? longWidth : (size === "big" ? bigWidth : smallWidth)
+-}
+-
+-// How many columns a size takes.
+-function unitsOf(size) {
++// How many columns a size takes. With only 1 or 2 columns a big button gets by with one:
++// that is already as wide as two of four.
++function unitsOf(size, columns) {
++    var cols = clampColumns(columns === undefined ? defaultColumns : columns)
++    if (cols <= 2)
++        return size === "long" ? cols : 1
+     return size === "long" ? 3 : (size === "big" ? 2 : 1)
+ }
+ 
+-function heightOf(tile) {
 -    return isSlider(tile.id) && tile.size !== "small" ? sliderHeight : baseHeight
-+    return baseHeight
-+}
-+
-+// Is a button of this size drawn as an icon alone? Not in the 1 and 2 column layouts: there
-+// even a small button is wide enough to carry its name.
-+function isRound(size, columns) {
-+    return size === "small" && columns > 2
+-}
+-
+ // The size the resize badge switches the button at `index` to: small ->
+ // big -> long -> small, skipping any size that wouldn't fit under the row
+ // limit (small always does). Returns the current size when nothing else
+@@ -107,85 +85,29 @@ function nextSize(tiles, index, columns) {
  }
  
- // The size the resize badge switches the button at `index` to: small ->
-@@ -110,21 +115,14 @@ function nextSize(tiles, index, columns) {
- // slots[i] = { x, y, w, rowH, oy, row } for tiles[i]: x and y are the row's
- // left edge and top, measured from the grid's top-left; w is how wide the
- // button is drawn; oy is how far down inside the row the button itself
+ // -> { slots, rows, height }
+-// slots[i] = { x, y, w, rowH, oy, row } for tiles[i]: x and y are the row's
+-// left edge and top, measured from the grid's top-left; w is how wide the
+-// button is drawn; oy is how far down inside the row the button itself
 -// sits (centres it against a taller neighbour, or with `topAlign` lines it
 -// up with it, see below); rowH is the row's height.
 -//
@@ -294,64 +355,94 @@ index 993e2f0..5671969 100644
 -// (pill + its bar underneath), which put a round button (the bell next to the
 -// Microphone and Speaker) 11px lower than the pills beside it. The round
 -// ones keep the 2px they sit low in any row.
-+// sits; rowH is the row's height.
- //
- // Responsive: a row that is full — every row but the last, or the last one
- // when it holds `columns` buttons — stretches its buttons (in proportion to
- // their size) to fill the whole 514px. Two big buttons in a 2-column row are
- // 247 wide each, five small ones in a 5-column row 86.8 (rounded). The last
- // row, when it has room left, keeps the natural widths.
+-//
+-// Responsive: a row that is full — every row but the last, or the last one
+-// when it holds `columns` buttons — stretches its buttons (in proportion to
+-// their size) to fill the whole 514px. Two big buttons in a 2-column row are
+-// 247 wide each, five small ones in a 5-column row 86.8 (rounded). The last
+-// row, when it has room left, keeps the natural widths.
 -function pack(tiles, columns, topAlign) {
+-    var cols = clampColumns(columns === undefined ? maxColumns : columns)
++// slots[i] = { x, y, w, rowH, oy, row } for tiles[i]: x and y are its place, measured from
++// the grid's top-left; w is how wide it is drawn; rowH is the row's height; oy is how far
++// down inside the row the button sits.
 +function pack(tiles, columns) {
-     var cols = clampColumns(columns === undefined ? maxColumns : columns)
++    var cols = clampColumns(columns === undefined ? defaultColumns : columns)
++    var column = (contentWidth + gap) / cols   // one column and the gap after it
      var slots = []
-     var rowHeights = []
-@@ -134,7 +132,10 @@ function pack(tiles, columns, topAlign) {
-     var inRow = 0   // buttons so far in this row
+-    var rowHeights = []
+-    var rowMembers = []
+-    var x = 0
+     var row = 0
+-    var inRow = 0   // buttons so far in this row
++    var used = 0   // columns taken in this row
      for (var i = 0; i < tiles.length; i++) {
-         var w = widthOf(tiles[i].size)
+-        var w = widthOf(tiles[i].size)
 -        if (x > 0 && (x + w > contentWidth || inRow >= cols)) {
-+        // Round buttons keep to rows of their own: next to wide ones they leave those too
-+        // little room for their names.
-+        var mixed = i > 0 && isRound(tiles[i].size, cols) !== isRound(tiles[i - 1].size, cols)
-+        if (x > 0 && (x + w > contentWidth || inRow >= cols || mixed)) {
++        var units = unitsOf(tiles[i].size, cols)
++        if (used + units > cols) {
              row++
-             x = 0
-             inRow = 0
-@@ -154,9 +155,13 @@ function pack(tiles, columns, topAlign) {
-             baseSum += slots[members[m]].w
-         var full = r0 < rowMembers.length - 1 || n >= cols
-         var factor = full ? (contentWidth - gap * (n - 1)) / baseSum : 1
-+        // Round buttons stay round, in the middle of their row.
-+        var round = isRound(tiles[members[0]].size, cols)
-+        if (round)
-+            factor = 1
-         var done = 0      // base width handled so far
-         var used = 0      // drawn width handed out so far
+-            x = 0
+-            inRow = 0
+-        }
+-        slots.push({ x: 0, w: w, row: row })
+-        rowMembers[row] = (rowMembers[row] || [])
+-        rowMembers[row].push(i)
+-        rowHeights[row] = Math.max(rowHeights[row] || 0, heightOf(tiles[i]))
+-        x += w + gap
+-        inRow++
+-    }
+-    for (var r0 = 0; r0 < rowMembers.length; r0++) {
+-        var members = rowMembers[r0]
+-        var n = members.length
+-        var baseSum = 0
+-        for (var m = 0; m < n; m++)
+-            baseSum += slots[members[m]].w
+-        var full = r0 < rowMembers.length - 1 || n >= cols
+-        var factor = full ? (contentWidth - gap * (n - 1)) / baseSum : 1
+-        var done = 0      // base width handled so far
+-        var used = 0      // drawn width handed out so far
 -        var rx = 0
-+        var rx = round ? Math.round((contentWidth - baseSum - gap * (n - 1)) / 2) : 0
-         for (var k = 0; k < n; k++) {
-             var slot = slots[members[k]]
-             done += slot.w
-@@ -175,15 +180,11 @@ function pack(tiles, columns, topAlign) {
+-        for (var k = 0; k < n; k++) {
+-            var slot = slots[members[k]]
+-            done += slot.w
+-            var drawn = Math.round(done * factor) - used
+-            used += drawn
+-            slot.x = rx
+-            slot.w = drawn
+-            rx += drawn + gap
++            used = 0
+         }
++        // Both edges are rounded, not the width, so they match the rows above and below.
++        var left = Math.round(used * column)
++        var right = Math.round((used + units) * column) - gap
++        slots.push({ x: left, y: row * (baseHeight + rowGap), w: right - left, rowH: baseHeight, oy: 0, row: row })
++        used += units
      }
-     for (var j = 0; j < slots.length; j++) {
-         var rh = rowHeights[slots[j].row]
+-    var rowY = []
+-    var y = 0
+-    for (var r = 0; r < rowHeights.length; r++) {
+-        rowY.push(y)
+-        y += rowHeights[r] + rowGap
+-    }
+-    for (var j = 0; j < slots.length; j++) {
+-        var rh = rowHeights[slots[j].row]
 -        var th = heightOf(tiles[j])
-         slots[j].y = rowY[slots[j].row]
-         slots[j].rowH = rh
+-        slots[j].y = rowY[slots[j].row]
+-        slots[j].rowH = rh
 -        // The round buttons sit 2px low in a plain row (as in the Figma
 -        // frames); in a taller row everything is just centred.
 -        slots[j].oy = topAlign
 -            ? (tiles[j].size === "small" ? 2 : 0)
 -            : Math.floor((rh - th) / 2)
 -              + (rh === baseHeight && tiles[j].size === "small" ? 2 : 0)
-+        // The round buttons sit 2px low (as in the Figma frames). Everything hangs from the
-+        // row's top, so a button with a name under it stays level with its neighbours.
-+        slots[j].oy = tiles[j].size === "small" ? 2 : 0
-     }
-     return { slots: slots, rows: rowHeights.length, height: rowHeights.length === 0 ? 0 : y - rowGap }
+-    }
+-    return { slots: slots, rows: rowHeights.length, height: rowHeights.length === 0 ? 0 : y - rowGap }
++    var rows = tiles.length === 0 ? 0 : row + 1
++    return { slots: slots, rows: rows, height: rows === 0 ? 0 : rows * (baseHeight + rowGap) - rowGap }
  }
+ 
+ function fits(tiles, columns) {
 diff --git a/sekaipop/modules/common/widgets/OutlinedText.qml b/sekaipop/modules/common/widgets/OutlinedText.qml
 new file mode 100644
 index 0000000..3d2c707
@@ -482,7 +573,7 @@ index 0000000..47ce3f1
 +    }
 +}
 diff --git a/sekaipop/modules/sekai/bar/Bar.qml b/sekaipop/modules/sekai/bar/Bar.qml
-index b22c22e..552c64c 100644
+index c26cd13..c731631 100644
 --- a/sekaipop/modules/sekai/bar/Bar.qml
 +++ b/sekaipop/modules/sekai/bar/Bar.qml
 @@ -6,7 +6,6 @@ import qs.services
@@ -704,7 +795,7 @@ index b22c22e..552c64c 100644
          }
      }
  
-@@ -1056,6 +961,12 @@ PanelWindow {
+@@ -1059,6 +964,12 @@ PanelWindow {
                  statusSpeakerState: StatusIconsService.speakerState
                  statusDetail: StatusIconsService.detail
                  onStatusClicked: win.quickPanel.toggleOn(win.screen)
@@ -717,7 +808,7 @@ index b22c22e..552c64c 100644
  
                  keyboardLayoutCode: KeyboardLayoutService.code
                  onKeyboardLayoutClicked: KeyboardLayoutService.cycle()
-@@ -1122,26 +1033,11 @@ PanelWindow {
+@@ -1125,26 +1036,11 @@ PanelWindow {
                  windowTitle: win.focusedWindow?.title ?? ""
                  windowIcon: win.windowIconSource
  
@@ -749,7 +840,7 @@ index b22c22e..552c64c 100644
                  onWorkspaceRequested: workspace => {
                      if (NiriWorkspaces.running) {
                          NiriWorkspaces.focus(win.screen.name, workspace)
-@@ -1149,14 +1045,13 @@ PanelWindow {
+@@ -1152,14 +1048,13 @@ PanelWindow {
                      }
  
                      if (win.monitor && !win.monitor.focused) {
@@ -1197,6 +1288,19 @@ index ea2eb37..8e40fda 100644
  // from it: the keys (UtilKeys.qml, the same list the bar's pill uses) as a small
  // keypad straight on the card, with a caption that names the key under the
  // pointer. The frame, focus grab, pop-in and swallow come from SekaiPopup.qml;
+diff --git a/sekaipop/modules/sekai/desktopWidgets/UserCardWidget.qml b/sekaipop/modules/sekai/desktopWidgets/UserCardWidget.qml
+index db534c0..de5dc37 100644
+--- a/sekaipop/modules/sekai/desktopWidgets/UserCardWidget.qml
++++ b/sekaipop/modules/sekai/desktopWidgets/UserCardWidget.qml
+@@ -267,7 +267,7 @@ PanelWindow {
+     }
+ 
+     // ===== who you are =====
+-    readonly property string userName: Quickshell.env("USER") || "user"
++    readonly property string userName: UserIdentity.name
+     property string hostName: ""
+ 
+     readonly property string shellName: {
 diff --git a/sekaipop/modules/sekai/equalizer/EqualizerPopup.qml b/sekaipop/modules/sekai/equalizer/EqualizerPopup.qml
 deleted file mode 100644
 index 29a1558..0000000
@@ -2807,10 +2911,10 @@ index 7c98ddd..0000000
 -}
 diff --git a/sekaipop/modules/sekai/equalizer/PadScreen.qml b/sekaipop/modules/sekai/equalizer/PadScreen.qml
 deleted file mode 100644
-index 8b5abd9..0000000
+index 685899d..0000000
 --- a/sekaipop/modules/sekai/equalizer/PadScreen.qml
 +++ /dev/null
-@@ -1,823 +0,0 @@
+@@ -1,824 +0,0 @@
 -import QtQuick
 -import Quickshell
 -import qs.services
@@ -3406,6 +3510,7 @@ index 8b5abd9..0000000
 -                anchors.centerIn: parent
 -                text: "!"
 -                color: PadPalette.ink
+-                font.family: mt.fontFamily
 -                font.pixelSize: scr.d(11)
 -                font.weight: Font.ExtraBold
 -            }
@@ -4010,12 +4115,25 @@ index 08e30d6..d8217e7 100644
      // ===== the wash: the screen's own white over the picture =====
      Rectangle {
          anchors.fill: parent
+diff --git a/sekaipop/modules/sekai/lock/LockCalendar.qml b/sekaipop/modules/sekai/lock/LockCalendar.qml
+index ec68c09..7a0477a 100644
+--- a/sekaipop/modules/sekai/lock/LockCalendar.qml
++++ b/sekaipop/modules/sekai/lock/LockCalendar.qml
+@@ -558,7 +558,7 @@ Item {
+                 anchors.verticalCenter: parent.verticalCenter
+                 width: Math.min(implicitWidth, Math.max(root.px(60), root.colRight - nameTag.x - root.px(150)))
+                 elide: Text.ElideRight
+-                text: (Quickshell.env("USER") || "user").toUpperCase()
++                text: UserIdentity.name.toUpperCase()
+                 color: root.ink
+                 font.family: Theme.fontFamily
+                 font.pixelSize: root.px(24)
 diff --git a/sekaipop/modules/sekai/lock/LockCalm.qml b/sekaipop/modules/sekai/lock/LockCalm.qml
 new file mode 100644
-index 0000000..2530365
+index 0000000..aff6caf
 --- /dev/null
 +++ b/sekaipop/modules/sekai/lock/LockCalm.qml
-@@ -0,0 +1,386 @@
+@@ -0,0 +1,439 @@
 +import Quickshell
 +import QtQuick
 +import QtQuick.Effects
@@ -4110,6 +4228,40 @@ index 0000000..2530365
 +            id: capsuleRow
 +            anchors.centerIn: parent
 +            spacing: root.px(10)
++        }
++    }
++
++    // A key of the song's plate. The click gives the keyboard back to the password.
++    component SongKey: Rectangle {
++        id: songKey
++        property string icon: ""
++        property bool available: true
++        signal clicked()
++
++        width: root.px(44)
++        height: width
++        radius: width / 2
++        color: Qt.rgba(1, 1, 1, !songKey.available ? 0 : keyArea.pressed ? 0.3 : keyArea.containsMouse ? 0.16 : 0)
++        opacity: songKey.available ? 1 : 0.4
++
++        MaterialIcon {
++            anchors.centerIn: parent
++            name: songKey.icon
++            size: root.px(28)
++            fill: 1
++            color: "white"
++        }
++
++        MouseArea {
++            id: keyArea
++            anchors.fill: parent
++            hoverEnabled: true
++            enabled: songKey.available
++            cursorShape: Qt.PointingHandCursor
++            onClicked: {
++                songKey.clicked()
++                root.forceActiveFocus()
++            }
 +        }
 +    }
 +
@@ -4356,7 +4508,7 @@ index 0000000..2530365
 +
 +        MaterialIcon {
 +            anchors.verticalCenter: parent.verticalCenter
-+            name: media.playing ? "music_note" : "pause"
++            name: "music_note"
 +            size: root.px(26)
 +            color: root.accent
 +        }
@@ -4365,6 +4517,25 @@ index 0000000..2530365
 +            width: Math.min(implicitWidth, root.px(400))
 +            elide: Text.ElideRight
 +            text: media.artist !== "" ? media.title + " · " + media.artist : media.title
++        }
++        Row {
++            anchors.verticalCenter: parent.verticalCenter
++
++            SongKey {
++                icon: "skip_previous"
++                available: media.player?.canGoPrevious ?? false
++                onClicked: media.previous()
++            }
++            SongKey {
++                icon: media.playing ? "pause" : "play_arrow"
++                available: media.player?.canTogglePlaying ?? false
++                onClicked: media.togglePlaying()
++            }
++            SongKey {
++                icon: "skip_next"
++                available: media.player?.canGoNext ?? false
++                onClicked: media.next()
++            }
 +        }
 +    }
 +
@@ -4544,6 +4715,19 @@ index 0000000..058d20b
 +        property vector4d drop11: root.drops[11]
 +    }
 +}
+diff --git a/sekaipop/modules/sekai/lock/LockSurface.qml b/sekaipop/modules/sekai/lock/LockSurface.qml
+index a7ed95a..6f97641 100644
+--- a/sekaipop/modules/sekai/lock/LockSurface.qml
++++ b/sekaipop/modules/sekai/lock/LockSurface.qml
+@@ -438,7 +438,7 @@ Item {
+                                 width: Math.min(implicitWidth, Math.max(root.px(60), sideCol.width - root.px(124)))
+                                 elide: Text.ElideRight
+                                 horizontalAlignment: Text.AlignRight
+-                                text: Quickshell.env("USER") || "user"
++                                text: UserIdentity.name
+                                 color: LockPalette.cBorder
+                                 font.family: Theme.fontFamily
+                                 font.pixelSize: root.px(30)
 diff --git a/sekaipop/modules/sekai/mediaControls/MediaKey.qml b/sekaipop/modules/sekai/mediaControls/MediaKey.qml
 index 82fac2f..9d67f1b 100644
 --- a/sekaipop/modules/sekai/mediaControls/MediaKey.qml
@@ -4842,6 +5026,89 @@ index e3a42ca..9d0de99 100644
                      Keys.onPressed: event => {
                          if (event.key === Qt.Key_PageUp) {
                              root.scrollBy(-root.cardStep * 3)
+diff --git a/sekaipop/modules/sekai/quickPanel/ButtonTip.qml b/sekaipop/modules/sekai/quickPanel/ButtonTip.qml
+new file mode 100644
+index 0000000..524f8fd
+--- /dev/null
++++ b/sekaipop/modules/sekai/quickPanel/ButtonTip.qml
+@@ -0,0 +1,77 @@
++import QtQuick
++import Quickshell
++import qs.modules.common
++
++// The name of the icon-only button under the pointer, in a bubble above it. There is one for
++// the whole panel and not one per button: it has to lie over the other buttons but under the
++// cards and dialogs that open on top of them, which a button's own child cannot do.
++Rectangle {
++    id: root
++
++    readonly property var mt: Theme.of(QsWindow.window)
++
++    // The QuickToggle to name, or null.
++    property Item button: null
++    readonly property bool wanted: button !== null && button.tip !== "" && !button.pressed
++    property bool shown: false
++    // Kept while it fades out, when `button` is already gone.
++    property string name: ""
++
++    onWantedChanged: if (!wanted) shown = false
++    onButtonChanged: {
++        shown = false
++        if (wanted)
++            delay.restart()
++    }
++
++    width: label.implicitWidth + 28
++    height: 36
++    radius: height / 2
++    color: mt.pLine
++    border.width: 2
++    border.color: mt.accentCyan
++    opacity: shown ? 1 : 0
++    visible: opacity > 0.01
++    antialiasing: true
++
++    Behavior on opacity {
++        NumberAnimation {
++            duration: 110
++        }
++    }
++
++    // Long enough that crossing the panel does not set off every name on the way.
++    Timer {
++        id: delay
++        interval: 220
++        running: root.wanted
++        onTriggered: {
++            if (!root.wanted)
++                return
++            const top = root.button.mapToItem(root.parent, root.button.width / 2, 0)
++            root.name = root.button.tip
++            root.x = Math.max(30, Math.min(624 - root.width, top.x - root.width / 2))
++            root.y = top.y - root.height - 4
++            root.shown = true
++        }
++    }
++
++    // The state in it ("Night Light · OFF") can change while it is up.
++    Connections {
++        target: root.button
++        function onTipChanged() {
++            if (root.shown)
++                root.name = root.button.tip
++        }
++    }
++
++    Text {
++        id: label
++        anchors.centerIn: parent
++        text: root.name
++        color: "white"
++        font.family: mt.fontFamily
++        font.pixelSize: 18
++        font.weight: Font.DemiBold
++    }
++}
 diff --git a/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml b/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml
 index cbc35d9..c00f1f2 100644
 --- a/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml
@@ -4876,10 +5143,10 @@ index cbc35d9..c00f1f2 100644
              font.family: mt.fontFamily
              font.pixelSize: 17
 diff --git a/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml b/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml
-index 612ba59..e51b580 100644
+index 612ba59..196a43f 100644
 --- a/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml
 +++ b/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml
-@@ -4,18 +4,23 @@ import qs.modules.common
+@@ -4,18 +4,24 @@ import qs.modules.common
  import qs.modules.common.widgets
  import qs.modules.sekai.phone
  
@@ -4905,7 +5172,8 @@ index 612ba59..e51b580 100644
 +//   - click a saved or open network: it connects, no questions
 +//   - click a new secured network: a password field opens in place (Enter or
 +//     Connect); a wrong saved password opens the same field again
-+//   - click the connected network (or the ... of a saved one): Disconnect / Forget
++//   - click the connected network (or the ... of a saved one): Disconnect / Forget /
++//     Connect first (the one to join when several saved networks are in range)
 +//   - the list is updated in place every few seconds, so the scroll position and
 +//     a half-typed password survive the refreshes
 +//
@@ -4914,12 +5182,12 @@ index 612ba59..e51b580 100644
  Item {
      id: root
  
-@@ -23,30 +28,24 @@ Item {
+@@ -23,30 +29,25 @@ Item {
      readonly property var mt: Theme.of(QsWindow.window)
  
      property bool open: false
 -    property var networks: []          // [{ssid, signal, secured, connected}]
-+    property var networks: []          // [{ssid, signal, secured, connected, saved, uuid}]
++    property var networks: []          // [{ssid, signal, secured, connected, saved, first, uuid}]
      property bool scanning: false
 -    // True only while a scan the "Scan" button itself asked for is in
 -    // flight — separate from `scanning`, which also goes true for the
@@ -4945,6 +5213,7 @@ index 612ba59..e51b580 100644
 +    signal connectRequested(string ssid, string uuid, string password)
 +    signal disconnectRequested(string uuid)
 +    signal forgetRequested(string uuid)
++    signal firstRequested(string uuid, bool first)
  
      anchors.fill: parent
 -    // Only worth hit-testing (and only shows up in the phone's texture
@@ -4953,7 +5222,7 @@ index 612ba59..e51b580 100644
      visible: opacity > 0
      opacity: root.open ? 1 : 0
      Behavior on opacity {
-@@ -55,18 +54,117 @@ Item {
+@@ -55,18 +56,118 @@ Item {
          }
      }
  
@@ -5028,6 +5297,7 @@ index 612ba59..e51b580 100644
 +                secured: !!n.secured,
 +                connected: !!n.connected,
 +                saved: !!n.saved,
++                first: !!n.first,
 +                uuid: n.uuid || ""
 +            }
 +            let j = -1
@@ -5079,7 +5349,7 @@ index 612ba59..e51b580 100644
      Rectangle {
          anchors.fill: parent
          anchors.margins: mt.phoneScreenInset
-@@ -86,9 +184,6 @@ Item {
+@@ -86,9 +187,6 @@ Item {
          antialiasing: true
      }
  
@@ -5089,7 +5359,7 @@ index 612ba59..e51b580 100644
      Rectangle {
          x: 40 + (mt.quickFlat ? 0 : 5)
          y: 200 + 4
-@@ -110,300 +205,479 @@ Item {
+@@ -110,300 +208,487 @@ Item {
          border.width: 3
          border.color: mt.pLine
          clip: true
@@ -5377,6 +5647,7 @@ index 612ba59..e51b580 100644
 +                required property bool secured
 +                required property bool connected
 +                required property bool saved
++                required property bool first
 +                required property string uuid
 +
 +                readonly property bool expanded: root.expandedSsid === ssid
@@ -5467,17 +5738,19 @@ index 612ba59..e51b580 100644
                  Text {
 -                    x: 46
 -                    y: 34
+-                    text: row.busy ? "Connecting…"
+-                        : row.modelData.connected ? "Connected — tap to disconnect"
+-                        : row.modelData.secured ? "Secured"
+-                        : "Open"
 +                    x: 62
 +                    y: 40
 +                    width: parent.width - 62 - 84
 +                    elide: Text.ElideRight
-                     text: row.busy ? "Connecting…"
--                        : row.modelData.connected ? "Connected — tap to disconnect"
--                        : row.modelData.secured ? "Secured"
--                        : "Open"
++                    text: (row.busy ? "Connecting…"
 +                        : row.connected ? "Connected"
 +                        : row.saved ? (row.secured ? "Saved · Secured" : "Saved")
-+                        : row.secured ? "Secured" : "Open"
++                        : row.secured ? "Secured" : "Open")
++                        + (row.first && !row.busy ? " · Joins first" : "")
                      color: mt.pInkSub
                      font.family: mt.fontFamily
 -                    font.pixelSize: 13
@@ -5717,6 +5990,12 @@ index 612ba59..e51b580 100644
 +                    }
 +
 +                    ActionPill {
++                        visible: row.saved && !row.askPassword
++                        label: row.first ? "Not first" : "Join first"
++                        onClicked: root.firstRequested(row.uuid, !row.first)
++                    }
++
++                    ActionPill {
 +                        visible: row.saved
 +                        label: "Forget"
 +                        onClicked: {
@@ -5727,7 +6006,7 @@ index 612ba59..e51b580 100644
                      }
                  }
              }
-@@ -412,13 +686,103 @@ Item {
+@@ -412,13 +697,103 @@ Item {
          }
  
          Text {
@@ -5972,10 +6251,10 @@ index c96bc1f..e127d16 100644
  
          // The dropdown chevron (groups only). Turns over when it's open.
 diff --git a/sekaipop/modules/sekai/quickPanel/QuickPanel.qml b/sekaipop/modules/sekai/quickPanel/QuickPanel.qml
-index 50482ac..cbd5393 100644
+index 108166a..4b404fd 100644
 --- a/sekaipop/modules/sekai/quickPanel/QuickPanel.qml
 +++ b/sekaipop/modules/sekai/quickPanel/QuickPanel.qml
-@@ -1131,6 +1131,14 @@ Scope {
+@@ -1180,6 +1180,14 @@ Scope {
        function keepAwake(): void {
              root.source.toggleKeepAwake()
          }
@@ -5990,7 +6269,7 @@ index 50482ac..cbd5393 100644
      }
  
      // The one door: `phone` is the whole phone (see the header comment).
-@@ -1789,6 +1797,7 @@ Scope {
+@@ -1839,6 +1847,7 @@ Scope {
              bottom: true
          }
  
@@ -5998,7 +6277,7 @@ index 50482ac..cbd5393 100644
          MouseArea {
              anchors.fill: parent
              acceptedButtons: Qt.AllButtons
-@@ -2040,6 +2049,7 @@ Scope {
+@@ -2091,6 +2100,7 @@ Scope {
          MouseArea {
              id: awayArea
              enabled: root.useCatcher
@@ -6006,7 +6285,7 @@ index 50482ac..cbd5393 100644
              x: -20000
              y: -20000
              width: 40000
-@@ -2822,6 +2832,8 @@ Scope {
+@@ -2873,6 +2883,8 @@ Scope {
                          wifiManualScanning: root.source.wifiManualScanning
                          wifiConnectingSsid: root.source.wifiConnectingSsid
                          wifiConnectError: root.source.wifiConnectError
@@ -6015,7 +6294,7 @@ index 50482ac..cbd5393 100644
                          bluetoothDevices: root.source.bluetoothDevices
                          bluetoothScanning: root.source.bluetoothScanning
                          bluetoothManualScanning: root.source.bluetoothManualScanning
-@@ -2921,7 +2933,7 @@ Scope {
+@@ -2972,7 +2984,7 @@ Scope {
                          onNetworkDialogOpenChanged: {
                              root.source.networkDialogOpen = networkDialogOpen
                              if (networkDialogOpen)
@@ -6024,7 +6303,7 @@ index 50482ac..cbd5393 100644
                          }
                          onBluetoothDialogOpenChanged: {
                              root.source.bluetoothDialogOpen = bluetoothDialogOpen
-@@ -2934,8 +2946,9 @@ Scope {
+@@ -2985,8 +2997,10 @@ Scope {
                              panelFace.networkDialogOpen = false
                              root.close()
                          }
@@ -6033,11 +6312,12 @@ index 50482ac..cbd5393 100644
 +                        onWifiConnectRequested: (ssid, uuid, password) => root.source.connectWifi(ssid, uuid, password)
 +                        onWifiDisconnectRequested: uuid => root.source.disconnectWifi(uuid)
 +                        onWifiForgetRequested: uuid => root.source.forgetWifi(uuid)
++                        onWifiFirstRequested: (uuid, first) => root.source.setWifiFirst(uuid, first)
                          onBluetoothScanRequested: root.source.scanBluetooth(true)
                          onBluetoothAdvancedRequested: {
                              root.source.openBluetoothSettings()
 diff --git a/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml b/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
-index 41502ad..ae38c89 100644
+index 2d022cd..874f8a4 100644
 --- a/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
 +++ b/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
 @@ -26,8 +26,9 @@ import qs.modules.sekai.phone
@@ -6063,7 +6343,7 @@ index 41502ad..ae38c89 100644
      property bool wifiScanning: false
      property bool wifiManualScanning: false
      property string wifiConnectingSsid: ""
-@@ -159,8 +162,9 @@ Item {
+@@ -159,8 +162,10 @@ Item {
  
      signal wifiScanRequested()
      signal wifiAdvancedRequested()
@@ -6072,10 +6352,11 @@ index 41502ad..ae38c89 100644
 +    signal wifiConnectRequested(string ssid, string uuid, string password)
 +    signal wifiDisconnectRequested(string uuid)
 +    signal wifiForgetRequested(string uuid)
++    signal wifiFirstRequested(string uuid, bool first)
      signal bluetoothScanRequested()
      signal bluetoothAdvancedRequested()
      signal bluetoothConnectRequested(string address)
-@@ -349,7 +353,7 @@ Item {
+@@ -349,7 +354,7 @@ Item {
      property var wallpaperFraming: null
      readonly property bool wallOn: face.wallpaperPath !== ""
      // How much of a card's own fill is kept over the wallpaper (1 = none of it shows).
@@ -6084,13 +6365,21 @@ index 41502ad..ae38c89 100644
  
      LauncherLcd {
          id: wallLayer
-@@ -449,13 +453,32 @@ Item {
+@@ -445,9 +450,30 @@ Item {
+     property bool bannerDarkRight: false
+     readonly property bool bannerHasImage: bannerImage.status === Image.Ready
+     readonly property color bannerInkLeft: bannerHasImage
+-        ? (bannerDarkLeft ? "#ffffff" : mt.colBorder) : mt.pInk
++        ? (bannerDarkLeft ? "#ffffff" : mt.colBorder) : (face.wallOn ? "#ffffff" : mt.pInk)
      readonly property color bannerInkRight: bannerHasImage
-         ? (bannerDarkRight ? "#ffffff" : mt.colBorder) : mt.pInk
- 
+-        ? (bannerDarkRight ? "#ffffff" : mt.colBorder) : mt.pInk
++        ? (bannerDarkRight ? "#ffffff" : mt.colBorder) : (face.wallOn ? "#ffffff" : mt.pInk)
++
++    readonly property bool headerOutlined: face.wallOn && !face.bannerHasImage
++
 +    // ===== room for the notifications =====
-+    // Without a banner picture the banner is only a strip behind the clock, and everything
-+    // under it moves up: an empty box is not worth a fifth of the phone.
++    // Without a banner picture there is no banner: the clock stands on the phone's wallpaper
++    // and everything under it moves up. One can still be picked in Edit Desktop, Pictures.
 +    readonly property real headerShift: bannerHasImage ? 0 : -92
 +
 +    // The notifications as a sheet: scrolling them (or a click on their tag) pulls it up
@@ -6106,19 +6395,115 @@ index 41502ad..ae38c89 100644
 +    }
 +    onRaisePChanged: PanelActivity.touch()
 +    onEditingChanged: if (editing) notificationsRaised = false
-+
+ 
      // ===== banner =====
      Item {
-         id: banner
+@@ -455,18 +481,7 @@ Item {
          x: 26
          y: 26
          width: 602
 -        height: 240
+-
+-        // Empty look
+-        Rectangle {
+-            anchors.fill: parent
+-            color: face.placeholderGrey
+-            topLeftRadius: 74
+-            topRightRadius: 74
+-            bottomLeftRadius: 50
+-            bottomRightRadius: 50
+-            visible: bannerImage.status !== Image.Ready
+-        }
 +        height: 240 + face.headerShift
  
-         // Empty look
-         Rectangle {
-@@ -834,7 +857,7 @@ Item {
+         // The picture, framed (PanelImages.framingFor: which part shows) and cropped
+         // into the same shape. Decoded at 2x the size it is drawn: this lives for the
+@@ -577,43 +592,13 @@ Item {
+             visible: bannerImage.status === Image.Ready
+         }
+ 
+-        // Hover: a light tint and a pencil, so it's clear it can be changed
+-        Rectangle {
+-            anchors.fill: parent
+-            color: mt.pLine
+-            opacity: face.bannerHovered ? 0.14 : 0
+-            topLeftRadius: 74
+-            topRightRadius: 74
+-            bottomLeftRadius: 50
+-            bottomRightRadius: 50
+-
+-            Behavior on opacity {
+-                NumberAnimation {
+-                    duration: 120
+-                }
+-            }
+-        }
+-
+-        MaterialIcon {
+-            name: "stylus"
+-            size: 32
+-            anchors.centerIn: parent
+-            // Only while there is no picture: with one, the Change / Frame keys say it.
+-            opacity: face.bannerHovered && bannerImage.status !== Image.Ready ? 1 : 0
+-
+-            Behavior on opacity {
+-                NumberAnimation {
+-                    duration: 120
+-                }
+-            }
+-        }
+-
+         // Declared last in the banner, but the clock, avatar and buttons
+         // that overlap it are declared after the banner itself, so they
+         // still get their own clicks.
+         MouseArea {
+             id: bannerArea
+             anchors.fill: parent
++            visible: face.bannerHasImage
+             hoverEnabled: true
+             cursorShape: Qt.PointingHandCursor
+             onClicked: {
+@@ -744,7 +729,8 @@ Item {
+         y: 36
+         spacing: -7
+ 
+-        Text {
++        OutlinedText {
++            outlined: face.headerOutlined
+             text: face.clockText
+             color: face.bannerInkLeft
+             font.family: mt.fontFamily
+@@ -753,7 +739,8 @@ Item {
+             font.styleName: mt.fontStyleBold
+         }
+ 
+-        Text {
++        OutlinedText {
++            outlined: face.headerOutlined
+             text: face.dateText
+             color: face.bannerInkLeft
+             font.family: mt.fontFamily
+@@ -790,7 +777,8 @@ Item {
+                 anchors.right: parent.right
+                 anchors.verticalCenter: parent.verticalCenter
+             }
+-            Text {
++            OutlinedText {
++                outlined: face.headerOutlined
+                 id: downText
+                 anchors.right: downIcon.left
+                 anchors.rightMargin: 2
+@@ -817,7 +805,8 @@ Item {
+                 anchors.right: parent.right
+                 anchors.verticalCenter: parent.verticalCenter
+             }
+-            Text {
++            OutlinedText {
++                outlined: face.headerOutlined
+                 id: upText
+                 anchors.right: upIcon.left
+                 anchors.rightMargin: 2
+@@ -834,7 +823,7 @@ Item {
      Item {
          id: avatar
          x: 67
@@ -6127,7 +6512,7 @@ index 41502ad..ae38c89 100644
          width: 120
          height: 120
  
-@@ -1048,9 +1071,9 @@ Item {
+@@ -1048,9 +1037,9 @@ Item {
          }
      }
  
@@ -6139,7 +6524,7 @@ index 41502ad..ae38c89 100644
          // (The header buttons start at x 329 beside it (there is no Power button
          // in the header any more: it is the phone's own side button), so this stops
          // at 321; a long name is cut with "...".)
-@@ -1058,8 +1081,7 @@ Item {
+@@ -1058,8 +1047,7 @@ Item {
          elide: Text.ElideRight
          text: face.userName + "@" + face.hostName
          color: face.wallOn ? "#ffffff" : mt.pInk
@@ -6149,7 +6534,28 @@ index 41502ad..ae38c89 100644
          font.family: mt.fontFamily
          font.pixelSize: 20
      }
-@@ -1093,9 +1115,11 @@ Item {
+@@ -1074,6 +1062,20 @@ Item {
+     readonly property real headerX: 329
+     readonly property real headerPitch: 89
+ 
++    // Something lies over the buttons. They must not feel the pointer through it: a dialog's
++    // backdrop stops clicks but lets hovering pass.
++    readonly property bool buttonsCovered: face.notificationsRaised || face.powerMenuOpen
++        || face.networkDialogOpen || face.bluetoothDialogOpen || face.keepAwakeDialogOpen
++        || face.nightLightDialogOpen || face.audioDialogKind !== ""
++
++    property Item hoveredButton: null
++    function noteHover(button) {
++        if (button.hovered)
++            face.hoveredButton = button
++        else if (face.hoveredButton === button)
++            face.hoveredButton = null
++    }
++
+     // The Power button (the phone's side button, PhoneBody.powerButton): one tap
+     // opens the rail of pills beside the phone, another tap (or the scrim) closes
+     // it. Opening it puts any dialog away.
+@@ -1093,9 +1095,12 @@ Item {
          flatShadow: mt.quickFlat
          kind: "square"
          x: face.headerX
@@ -6158,11 +6564,12 @@ index 41502ad..ae38c89 100644
          hoverLights: true
          icon: "settings"
 +        tip: "Settings"
-+        z: hovered ? 10 : 0
++        enabled: !face.buttonsCovered
++        onHoveredChanged: face.noteHover(this)
          onClicked: face.settingsRequested()
      }
  
-@@ -1103,9 +1127,11 @@ Item {
+@@ -1103,9 +1108,12 @@ Item {
          flatShadow: mt.quickFlat
          kind: "square"
          x: face.headerX + face.headerPitch
@@ -6171,11 +6578,12 @@ index 41502ad..ae38c89 100644
          hoverLights: true
          icon: "refresh"
 +        tip: "Reload the desktop"
-+        z: hovered ? 10 : 0
++        enabled: !face.buttonsCovered
++        onHoveredChanged: face.noteHover(this)
          onClicked: face.refreshRequested()
      }
  
-@@ -1113,16 +1139,18 @@ Item {
+@@ -1113,16 +1121,19 @@ Item {
          flatShadow: mt.quickFlat
          kind: "square"
          x: face.headerX + face.headerPitch * 2
@@ -6185,7 +6593,8 @@ index 41502ad..ae38c89 100644
          on: face.editing
          icon: "stylus"
 +        tip: "Edit buttons"
-+        z: hovered ? 10 : 0
++        enabled: !face.buttonsCovered
++        onHoveredChanged: face.noteHover(this)
          onClicked: face.editToggled()
      }
  
@@ -6196,7 +6605,18 @@ index 41502ad..ae38c89 100644
      property real tileExtra: tileLayout.height - QT.baseGridHeight
      Behavior on tileExtra {
          NumberAnimation {
-@@ -1170,7 +1198,7 @@ Item {
+@@ -1157,8 +1168,8 @@ Item {
+         return QT.unitsOf(next) > QT.unitsOf(face.tiles[index].size)
+     }
+ 
+-    // Would `columns` buttons per row still fit under the row limit with the
+-    // buttons that are on the panel now? (More columns always do.)
++    // Would the buttons that are on the panel now still fit under the row limit on a grid
++    // of this many columns?
+     function canColumns(columns) {
+         return QT.fits(face.tiles, columns)
+     }
+@@ -1170,7 +1181,7 @@ Item {
          let bestD = 1e12
          for (let i = 0; i < slots.length; i++) {
              const cx = 67 + slots[i].x + slots[i].w / 2
@@ -6205,7 +6625,7 @@ index 41502ad..ae38c89 100644
              const d = (px - cx) * (px - cx) + (py - cy) * (py - cy)
              if (d < bestD) {
                  bestD = d
-@@ -1189,7 +1217,7 @@ Item {
+@@ -1189,7 +1200,7 @@ Item {
          case "keepAwake": return "Keep Awake"
          case "microphone": return "Microphone"
          case "speaker": return "Speaker"
@@ -6214,7 +6634,7 @@ index 41502ad..ae38c89 100644
          case "nightLight": return "Night Light"
          case "gameMode": return "Game Mode"
          case "darkMode": return "Dark Mode"
-@@ -1231,8 +1259,8 @@ Item {
+@@ -1231,8 +1242,8 @@ Item {
          case "network": return face.networkDetail
          case "bluetooth": return face.bluetoothDetail
          case "keepAwake": return face.keepAwakeOn ? "ON" : "OFF"
@@ -6225,7 +6645,7 @@ index 41502ad..ae38c89 100644
          case "notifications": return face.notificationsOn ? "ON" : "Muted"
          case "nightLight": return face.nightLightOn ? face.nightLightTemperature + "K"
                                                      : (face.nightLightAuto ? "AUTO" : "OFF")
-@@ -1324,6 +1352,11 @@ Item {
+@@ -1324,6 +1335,11 @@ Item {
          face.audioDialogKind = ""
      }
  
@@ -6237,7 +6657,7 @@ index 41502ad..ae38c89 100644
      function tileRightClicked(id) {
          if (id === "network" && face.networkKind !== "ethernet") {
              face.closeDialogs()
-@@ -1345,7 +1378,7 @@ Item {
+@@ -1345,7 +1361,7 @@ Item {
  
      Rectangle {
          x: 40
@@ -6246,7 +6666,7 @@ index 41502ad..ae38c89 100644
          width: 575
          height: 275 + face.tileExtra
          radius: 40
-@@ -1413,7 +1446,7 @@ Item {
+@@ -1413,7 +1429,7 @@ Item {
                  property: "slotY"
                  // The row's top, plus how far down in the row this button
                  // sits (centred against a taller neighbour, or level with it in 2D — see QT.pack).
@@ -6255,24 +6675,22 @@ index 41502ad..ae38c89 100644
                  when: tile.placed && tile.slot !== undefined
              }
  
-@@ -1423,13 +1456,9 @@ Item {
- 
+@@ -1424,12 +1440,8 @@ Item {
              x: dragging ? dragX : slotX
              y: dragging ? dragY : slotY
--            z: dragging ? 20 : 0
+             z: dragging ? 20 : 0
 -            // Microphone / Speaker at the big and long sizes are the volume
 -            // slider; at the small size (and every other button) it's a
 -            // QuickToggle.
 -            readonly property bool sliderMode: QT.isSlider(modelData) && big
 -            width: sliderMode ? slider.implicitWidth + 5 : toggle.implicitWidth
 -            height: sliderMode ? slider.implicitHeight : toggle.implicitHeight
-+            z: dragging ? 20 : (toggle.hovered ? 10 : 0)
 +            width: toggle.implicitWidth
 +            height: toggle.implicitHeight
  
              opacity: placed ? 1 : 0
              visible: opacity > 0.01
-@@ -1459,32 +1488,9 @@ Item {
+@@ -1459,32 +1471,9 @@ Item {
                  }
              }
  
@@ -6305,11 +6723,18 @@ index 41502ad..ae38c89 100644
                  // Wide (icon + name + status, e.g. the Wi-Fi network or the
                  // connected Bluetooth device) for the 2- and 3-column sizes,
                  // and also for a small button whose row got stretched in
-@@ -1497,12 +1503,30 @@ Item {
+@@ -1495,14 +1484,36 @@ Item {
+                 roundWidth: tile.slotW
+                 // Same reason as the slider above: a click while arranging
                  // doesn't flip Wi-Fi off.
-                 enabled: !face.editing
+-                enabled: !face.editing
++                enabled: !face.editing && !face.buttonsCovered
++                onHoveredChanged: face.noteHover(toggle)
                  on: face.tileOn(tile.modelData)
-+                hoverGlow: true
++                // The same hover as the buttons above. One that is on already looks lit, so it
++                // lifts instead, like the pills of the power menu.
++                hoverLights: true
++                hoverElevates: toggle.on
                  label: face.tileName(tile.modelData)
                  subtitle: face.tileSubtitle(tile.modelData)
 +                tip: toggle.kind === "round" ? face.tileName(tile.modelData) + " · " + face.tileSubtitle(tile.modelData) : ""
@@ -6336,7 +6761,7 @@ index 41502ad..ae38c89 100644
              }
  
              // Edit mode: press and drag to move. A press that never moves
-@@ -1619,7 +1643,7 @@ Item {
+@@ -1619,7 +1630,7 @@ Item {
          readonly property var dropSlot: shown ? face.tileLayout.slots[face.dropIndex] : null
          visible: shown
          x: 67 + (dropSlot ? dropSlot.x : 0) - 5
@@ -6345,7 +6770,7 @@ index 41502ad..ae38c89 100644
          width: (dropSlot ? dropSlot.w : 0) + 10
          height: (dropSlot ? dropSlot.rowH : 75) + 8
          radius: 44
-@@ -1637,7 +1661,7 @@ Item {
+@@ -1637,7 +1648,7 @@ Item {
      // dialog for either.
      GammaBrightnessSlider {
          x: 67
@@ -6354,7 +6779,18 @@ index 41502ad..ae38c89 100644
          sliderWidth: 514
          gamma: face.gamma
          brightness: face.brightness
-@@ -1656,6 +1680,8 @@ Item {
+@@ -1645,6 +1656,10 @@ Item {
+         onBrightnessMoved: value => face.brightnessMoved(value)
+     }
+ 
++    ButtonTip {
++        button: face.buttonsCovered ? null : face.hoveredButton
++    }
++
+     // ===== notifications =====
+     Timer {
+         interval: 20000
+@@ -1656,6 +1671,8 @@ Item {
      onVisibleChanged: {
          if (visible)
              nowMs = Date.now()
@@ -6363,7 +6799,7 @@ index 41502ad..ae38c89 100644
      }
  
      // The list shows this ListModel, kept in step with `notifications`
-@@ -1824,9 +1850,9 @@ Item {
+@@ -1824,9 +1841,9 @@ Item {
      // bottom corners (radius 74).
      Rectangle {
          x: 40 + (mt.quickFlat ? 0 : 5)
@@ -6375,7 +6811,7 @@ index 41502ad..ae38c89 100644
          radius: 41
          color: mt.pLineShadow
          antialiasing: true
-@@ -1840,16 +1866,25 @@ Item {
+@@ -1840,16 +1857,25 @@ Item {
          // Rides down with the toggle card above it as button rows are
          // added; it keeps its bottom edge where it always was, so it
          // gets shorter by the same amount (the 18px gap holds).
@@ -6404,7 +6840,7 @@ index 41502ad..ae38c89 100644
  
          // Nothing waiting: a quiet line in the card (emptyNote, below the list)
          // instead of a blank card (issue #41).
-@@ -1942,7 +1977,15 @@ Item {
+@@ -1942,7 +1968,15 @@ Item {
  
          // The real list. Text only: which app, when, a bold title, and a
          // line or two underneath.
@@ -6421,7 +6857,7 @@ index 41502ad..ae38c89 100644
          ListView {
              id: list
              // Deliberately always visible (not tied to `empty`): hiding
-@@ -1963,7 +2006,7 @@ Item {
+@@ -1963,7 +1997,7 @@ Item {
              // under the edge with no empty band across the list. The room
              // the last card needs to come up clear of the edge is scroll
              // margin (bottomMargin below), not a shorter list.
@@ -6430,7 +6866,7 @@ index 41502ad..ae38c89 100644
                                               face.visibleBottomLeft + face.visibleExtra
                                               - (notificationsCard.y + list.y)))
              // The extra height under the monitor edge (visibleExtra) is
-@@ -2035,7 +2078,7 @@ Item {
+@@ -2035,7 +2069,7 @@ Item {
  
                  readonly property bool group: groupCount > 1
                  readonly property bool open: group && face.expandedGroups[gid] === true
@@ -6439,7 +6875,7 @@ index 41502ad..ae38c89 100644
  
                  width: 526
                  // Collapsed: the card (plus a sliver of the stack behind it
-@@ -2100,6 +2143,7 @@ Item {
+@@ -2100,6 +2134,7 @@ Item {
                      agoText: face.ago(row.time)
                      groupCount: row.groupCount
                      expanded: row.open
@@ -6447,7 +6883,7 @@ index 41502ad..ae38c89 100644
                      blocked: notificationsCard.clearing
                      clearIndex: row.index
  
-@@ -2145,6 +2189,7 @@ Item {
+@@ -2145,6 +2180,7 @@ Item {
                              icon: modelData.icon
                              agoText: face.ago(modelData.time)
                              cardWidth: 512
@@ -6455,7 +6891,7 @@ index 41502ad..ae38c89 100644
                              blocked: notificationsCard.clearing
                              onDismissed: face.notificationDismissed(modelData.key)
                              onActivated: face.notificationActivated(modelData.key)
-@@ -2402,55 +2447,36 @@ Item {
+@@ -2402,55 +2438,36 @@ Item {
          }
      }
  
@@ -6538,7 +6974,7 @@ index 41502ad..ae38c89 100644
      }
  
      // ===== Wi-Fi / Bluetooth dialogs =====
-@@ -2462,11 +2488,15 @@ Item {
+@@ -2462,11 +2479,16 @@ Item {
          manualScanning: face.wifiManualScanning
          connectingSsid: face.wifiConnectingSsid
          errorText: face.wifiConnectError
@@ -6553,10 +6989,11 @@ index 41502ad..ae38c89 100644
 +        onConnectRequested: (ssid, uuid, password) => face.wifiConnectRequested(ssid, uuid, password)
 +        onDisconnectRequested: uuid => face.wifiDisconnectRequested(uuid)
 +        onForgetRequested: uuid => face.wifiForgetRequested(uuid)
++        onFirstRequested: (uuid, first) => face.wifiFirstRequested(uuid, first)
      }
  
      BluetoothDialog {
-@@ -2500,11 +2530,25 @@ Item {
+@@ -2500,11 +2522,25 @@ Item {
          deviceCaption: face.audioDialogShownKind === "microphone" ? "Input" : "Output"
          devices: face.audioDialogShownKind === "microphone" ? face.microphoneDevices : face.speakerDevices
          streams: face.audioDialogShownKind === "microphone" ? face.microphoneStreams : face.speakerStreams
@@ -6583,20 +7020,10 @@ index 41502ad..ae38c89 100644
              if (face.audioDialogShownKind === "microphone")
                  face.microphoneDeviceSelected(id)
 diff --git a/sekaipop/modules/sekai/quickPanel/QuickToggle.qml b/sekaipop/modules/sekai/quickPanel/QuickToggle.qml
-index b038196..57deb1c 100644
+index b038196..3d2665a 100644
 --- a/sekaipop/modules/sekai/quickPanel/QuickToggle.qml
 +++ b/sekaipop/modules/sekai/quickPanel/QuickToggle.qml
-@@ -43,6 +43,9 @@ Item {
-     property real roundWidth: 74
-     property bool on: false
-     property bool hoverLights: false
-+    // For a button with a real on/off state, where hoverLights would make it look switched on:
-+    // hovering only tints it, brightens its edge and enlarges the icon.
-+    property bool hoverGlow: false
-     property bool keyFocused: false
-     property string label: ""
-     property string subtitle: ""
-@@ -84,6 +87,17 @@ Item {
+@@ -84,6 +84,17 @@ Item {
      // owner from Theme.quickFlat; everything outside the Quick Panel leaves it off.
      property bool flatShadow: false
  
@@ -6607,66 +7034,27 @@ index b038196..57deb1c 100644
 +    property bool hasMore: false
 +    readonly property real moreWidth: hasMore && kind === "wide" ? 46 : 0
 +
-+    // What the button is, for one that shows only an icon: comes up over it when the pointer
-+    // rests there. "" = none. The owner raises the button's z while `hovered`.
++    // What the button is, for one that shows only an icon; the panel's ButtonTip shows it
++    // while the pointer rests here. "" = none.
 +    property string tip: ""
 +
      signal clicked()
  
      // Right-click, for the two tiles that have more to show than a
-@@ -91,6 +105,7 @@ Item {
+@@ -91,8 +102,11 @@ Item {
      // Bluetooth -> paired devices — see NetworkDialog.qml /
      // BluetoothDialog.qml). Left unconnected everywhere else.
      signal rightClicked()
 +    signal scrolled(int direction)
  
-     readonly property bool hovered: area.containsMouse
+-    readonly property bool hovered: area.containsMouse
++    // A disabled MouseArea still reports hovering, so `enabled` is asked for here.
++    readonly property bool hovered: enabled && area.containsMouse
++    readonly property bool pressed: area.pressed
      readonly property bool lit: on || (hoverLights && (hovered || keyFocused))
-@@ -110,6 +125,14 @@ Item {
-         }
-     }
  
-+    property real glowP: hoverGlow && enabled && (hovered || moreArea.containsMouse || keyFocused) ? 1 : 0
-+    Behavior on glowP {
-+        NumberAnimation {
-+            duration: 170
-+            easing.type: Easing.OutCubic
-+        }
-+    }
-+
-     // The raised cap: wide buttons are 200 either way; the round and
-     // square ones are 73 OFF and 74 ON in the Figma frames.
-     readonly property real capW: kind === "wide" ? wideWidth : roundWidth - 1 + litP
-@@ -220,7 +243,21 @@ Item {
-                 GradientStop { position: 0.0; color: mt.accentMint }
-                 GradientStop { position: 1.0; color: mt.accentCyan }
-             }
--            opacity: root.litP
-+            opacity: Math.max(root.litP, 0.22 * root.glowP)
-+            antialiasing: true
-+        }
-+
-+        Rectangle {
-+            visible: root.glowP > 0
-+            x: -cap.ringWidth
-+            y: -cap.ringWidth
-+            width: cap.capWidth
-+            height: cap.capHeight
-+            radius: Math.min(cap.cornerRadius, height / 2)
-+            color: "transparent"
-+            border.width: 3
-+            border.color: mt.accentCyan
-+            opacity: root.glowP
-             antialiasing: true
-         }
- 
-@@ -243,12 +280,13 @@ Item {
-                 name: root.icon
-                 fill: root.iconFilled ? 1 : mt.iconFill
-                 color: root.inkNow
-+                scale: 1 + 0.2 * root.glowP
-             }
- 
+     // Text / glyph colour: the mode's ink when OFF, the fixed dark ink when
+@@ -248,7 +262,7 @@ Item {
              Column {
                  visible: root.kind === "wide"
                  x: 62 - 8 * root.litP
@@ -6675,7 +7063,7 @@ index b038196..57deb1c 100644
                  anchors.verticalCenter: parent.verticalCenter
  
                  Text {
-@@ -276,6 +314,16 @@ Item {
+@@ -276,6 +290,16 @@ Item {
                      lineHeightMode: Text.FixedHeight
                  }
              }
@@ -6687,12 +7075,21 @@ index b038196..57deb1c 100644
 +                x: parent.width - 24 - 16 - 4 * root.litP
 +                y: (parent.height - height) / 2
 +                color: root.inkNow
-+                opacity: moreArea.containsMouse ? 1 : 0.65
++                opacity: root.enabled && moreArea.containsMouse ? 1 : 0.65
 +            }
          }
      }
  
-@@ -312,4 +360,63 @@ Item {
+@@ -287,7 +311,7 @@ Item {
+         id: area
+         anchors.fill: parent
+         hoverEnabled: true
+-        cursorShape: Qt.PointingHandCursor
++        cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+         // Right-click only ever fires `rightClicked` (see onClicked
+         // below).
+         acceptedButtons: Qt.LeftButton | Qt.RightButton
+@@ -312,4 +336,21 @@ Item {
              root.clicked()
          }
      }
@@ -6704,7 +7101,7 @@ index b038196..57deb1c 100644
 +        width: root.moreWidth + 10
 +        height: parent.height
 +        hoverEnabled: true
-+        cursorShape: Qt.PointingHandCursor
++        cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
 +        onClicked: root.rightClicked()
 +    }
 +
@@ -6712,48 +7109,6 @@ index b038196..57deb1c 100644
 +        visible: root.wheelEnabled
 +        enabled: root.wheelEnabled
 +        onStepped: dir => root.scrolled(dir)
-+    }
-+
-+    Rectangle {
-+        id: tipBubble
-+        readonly property bool wanted: root.tip !== "" && root.hovered && !area.pressed
-+        property bool shown: false
-+        onWantedChanged: if (!wanted) shown = false
-+
-+        anchors.horizontalCenter: parent.horizontalCenter
-+        y: -height - 4
-+        width: tipText.implicitWidth + 28
-+        height: 36
-+        radius: height / 2
-+        color: mt.pLine
-+        border.width: 2
-+        border.color: mt.accentCyan
-+        opacity: shown ? 1 : 0
-+        visible: opacity > 0.01
-+        antialiasing: true
-+
-+        Behavior on opacity {
-+            NumberAnimation {
-+                duration: 110
-+            }
-+        }
-+
-+        Timer {
-+            // Long enough that crossing the panel does not set off every name on the way.
-+            interval: 220
-+            running: tipBubble.wanted
-+            onTriggered: tipBubble.shown = true
-+        }
-+
-+        Text {
-+            id: tipText
-+            anchors.centerIn: parent
-+            text: root.tip
-+            color: "white"
-+            font.family: mt.fontFamily
-+            font.pixelSize: 18
-+            font.weight: Font.DemiBold
-+        }
 +    }
  }
 diff --git a/sekaipop/modules/sekai/quickPanel/SheetTag.qml b/sekaipop/modules/sekai/quickPanel/SheetTag.qml
@@ -7045,10 +7400,10 @@ index de8e372..abbfb84 100644
                  { who: "InioX · matugen", what: "Colours drawn from the wallpaper" },
                  { who: "CapnKitten · refact0r", what: "Material Discord and system24, the base of the Discord theme" },
 diff --git a/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml b/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
-index 10a4d28..be3149d 100644
+index 07e3c44..7900a08 100644
 --- a/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
 +++ b/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
-@@ -305,11 +305,12 @@ SettingsPage {
+@@ -377,11 +377,12 @@ SettingsPage {
  
          SettingChoice {
              label: "Lockscreen style"
@@ -7063,7 +7418,7 @@ index 10a4d28..be3149d 100644
              ]
              onPicked: id => SettingsService.set("lock.style", id)
          }
-@@ -351,7 +352,7 @@ SettingsPage {
+@@ -423,7 +424,7 @@ SettingsPage {
              icon: "lyrics"
              label: "Lyrics on the lockscreen"
              detail: SettingsService.flag("lock.lyrics")
@@ -7072,7 +7427,7 @@ index 10a4d28..be3149d 100644
                  : "OFF"
              checked: SettingsService.flag("lock.lyrics")
              onToggled: SettingsService.toggle("lock.lyrics")
-@@ -368,7 +369,7 @@ SettingsPage {
+@@ -440,7 +441,7 @@ SettingsPage {
          SettingToggle {
              icon: "blur_on"
              label: "Blur lock wallpaper"
@@ -7081,7 +7436,7 @@ index 10a4d28..be3149d 100644
              checked: SettingsService.flag("lock.blur")
              onToggled: SettingsService.toggle("lock.blur")
          }
-@@ -376,7 +377,7 @@ SettingsPage {
+@@ -448,7 +449,7 @@ SettingsPage {
          SettingToggle {
              icon: "auto_awesome"
              label: "Lockscreen animations"
@@ -7090,7 +7445,7 @@ index 10a4d28..be3149d 100644
              checked: SettingsService.flag("lock.animations")
              onToggled: SettingsService.toggle("lock.animations")
          }
-@@ -489,6 +490,30 @@ SettingsPage {
+@@ -561,6 +562,30 @@ SettingsPage {
              ]
              onPicked: id => SettingsService.set("idle.sleepAction", id)
          }
@@ -7932,22 +8287,36 @@ index 6d17848..d961d96 100755
      crop)
          png="$1"; x="$2"; y="$3"; w="$4"; h="$5"; scale="$6"; out="$7"
 diff --git a/sekaipop/services/DesktopPresetService.qml b/sekaipop/services/DesktopPresetService.qml
-index 16958a9..0c57fac 100644
+index 7d5ecae..7c37972 100644
 --- a/sekaipop/services/DesktopPresetService.qml
 +++ b/sekaipop/services/DesktopPresetService.qml
-@@ -188,7 +188,10 @@ Singleton {
-         "region.",
+@@ -77,12 +77,12 @@ import "../modules/common/functions/CustomPalettes.js" as CP
+ //               back by `keepExact` so an older preset can't reset it; this part carries it. A preset
+ //               saved before it existed has no `lock` part and leaves yours alone. (The Calendar's
+ //               other options, lock.tone / lock.crop / lock.powerButtons, stay yours under every preset.)
+-//   images      the avatar, the banner and the phone's own picture (PanelImages.qml).
++//   images      the banner and the phone's own picture (PanelImages.qml). Not the avatar:
++//               that is who you are, so it stays the same under every preset.
+ //               pick-image.sh deletes the old picture whenever a new one is picked, so
+ //               a preset keeps its OWN copy in <name>.images/ beside <name>.json
+ //               (preset-state.sh). Wearing a preset puts the copy back as the
+-//               avatar / banner / phone picture. A preset saved with no avatar or
+-//               banner wears "none" (the default picture comes back); a preset saved
++//               banner / phone picture. A preset saved with no banner wears "none" (the default picture comes back); a preset saved
+ //               before this existed has no `images` part and leaves yours alone.
+ //               The phone's picture is only in the part when one was picked, and a
+ //               part without it (no picture then, or a preset from before it was
+@@ -204,6 +204,9 @@ Singleton {
          "overview.",
          "appTheme.",
--        "systemTheme."
-+        "systemTheme.",
+         "systemTheme.",
 +        // How notifications announce themselves is the user's choice, not part of a look:
 +        // without this, every login's random preset reset notify.style to "phone".
-+        "notify."
-     ]
- 
-     // True for a Settings Panel key a preset never reads or writes.
-@@ -331,7 +334,7 @@ Singleton {
++        "notify.",
+         // who keeps the monitor setup belongs to the machine (and the files in ~/.config/hypr
+         // follow it: HyprmonService.reconcile), not to a look
+         "display."
+@@ -349,7 +352,7 @@ Singleton {
      function wearLock(l) {
          if (!l || typeof l !== "object")
              return
@@ -7956,6 +8325,32 @@ index 16958a9..0c57fac 100644
              SettingsService.set("lock.style", l.style)
      }
  
+@@ -406,7 +409,6 @@ Singleton {
+         // "is this the one I'm wearing" knows it again (see wearImages()).
+         if (PanelImages.loaded) {
+             out.images = {
+-                avatar: root.imageEntry("avatar", PanelImages.avatarPath),
+                 banner: root.imageEntry("banner", PanelImages.bannerPath)
+             }
+             // The phone's picture only when there is one (see the `images` part above).
+@@ -1223,7 +1225,7 @@ Singleton {
+         liveTimer.restart()
+     }
+ 
+-    // Puts a preset's avatar, banner and phone picture on. `images` is the preset's
++    // Puts a preset's banner and phone picture on (an avatar in an older preset is ignored). `images` is the preset's
+     // `images` part: missing altogether (an older preset) = leave them all alone; a
+     // kind it doesn't name (always the phone's when it had no picture) = leave that one
+     // alone; a kind that is null = that preset had none, so go back to the default picture;
+@@ -1234,7 +1236,7 @@ Singleton {
+         if (!images || typeof images !== "object")
+             return
+         const args = []
+-        for (const kind of ["avatar", "banner", "phone"]) {
++        for (const kind of ["banner", "phone"]) {
+             if (!(kind in images))
+                 continue
+             const img = images[kind]
 diff --git a/sekaipop/services/EqualizerService.qml b/sekaipop/services/EqualizerService.qml
 deleted file mode 100644
 index 17abfde..0000000
@@ -8808,15 +9203,24 @@ index d73d570..54d4380 100644
  
      // Recording what is playing (an output's monitor), not a microphone: PipeWire's own
 diff --git a/sekaipop/services/QuickSource.qml b/sekaipop/services/QuickSource.qml
-index c5e2b5f..6c6635e 100644
+index 44889a3..501a976 100644
 --- a/sekaipop/services/QuickSource.qml
 +++ b/sekaipop/services/QuickSource.qml
-@@ -1238,96 +1238,200 @@ Scope {
+@@ -47,7 +47,7 @@ Scope {
+     property bool active: false
+ 
+     // ===== what the panel shows =====
+-    readonly property string userName: Quickshell.env("USER") || "user"
++    readonly property string userName: UserIdentity.name
+     property string hostName: ""
+ 
+     property bool wifiOn: false          // the Wi-Fi radio
+@@ -1238,96 +1238,216 @@ Scope {
  
      // ===== Wi-Fi network list / Bluetooth device list =====
  
 -    property var wifiNetworks: []          // [{ssid, signal, secured, connected}]
-+    property var wifiNetworks: []          // [{ssid, signal, secured, connected, saved, uuid}]
++    property var wifiNetworks: []          // [{ssid, signal, secured, connected, saved, first, uuid}]
      property bool wifiScanning: false
 -    // True only while a "Scan" button click's own fetch is in flight —
 -    // see wifiLiveRefresh below and NetworkDialog.qml's manualScanning
@@ -8847,7 +9251,7 @@ index c5e2b5f..6c6635e 100644
 +
 +    // One pass gives the dialog everything it needs, in three kinds of lines:
 +    //   N|signal|security|in-use|channel|ssid   one per access point (nmcli's cached scan)
-+    //   K|uuid|ssid                             one per saved Wi-Fi profile
++    //   K|uuid|priority|ssid                    one per saved Wi-Fi profile
 +    //   A|uuid                                  the active Wi-Fi profile
 +    // `-e no` keeps colons in names unescaped; the fixed fields are peeled off the
 +    // right, whatever is left is the SSID. The saved profiles' SSIDs come from ONE
@@ -8864,7 +9268,7 @@ index c5e2b5f..6c6635e 100644
 -        "    print sig \"|\" sec \"|\" inuse \"|\" ssid }'"
 +        "    print \"N|\" sig \"|\" sec \"|\" inuse \"|\" chan \"|\" ssid }'",
 +        "u=$(nmcli -t -f UUID,TYPE connection show 2>/dev/null | awk -F: '$2 == \"802-11-wireless\" { printf \"uuid %s \", $1 }')",
-+        "[ -n \"$u\" ] && nmcli -e no -g connection.uuid,802-11-wireless.ssid connection show $u 2>/dev/null | awk 'BEGIN { RS = \"\"; FS = \"\\n\" } { print \"K|\" $1 \"|\" $2 }'",
++        "[ -n \"$u\" ] && nmcli -e no -g connection.uuid,connection.autoconnect-priority,802-11-wireless.ssid connection show $u 2>/dev/null | awk 'BEGIN { RS = \"\"; FS = \"\\n\" } { print \"K|\" $1 \"|\" $2 \"|\" $3 }'",
 +        "nmcli -t -f UUID,TYPE connection show --active 2>/dev/null | awk -F: '$2 == \"802-11-wireless\" { print \"A|\" $1 }'",
 +        "true"
      ].join("\n")
@@ -8957,6 +9361,12 @@ index c5e2b5f..6c6635e 100644
 +        runWifiJob("down", "", uuid, "")
 +    }
 +
++    // Which saved network joins by itself when several are in range. The network in use
++    // stays in use until it is gone.
++    function setWifiFirst(uuid, first) {
++        runWifiJob(first ? "first" : "notfirst", "", uuid, "")
++    }
++
 +    function forgetWifi(uuid) {
 +        runWifiJob("forget", "", uuid, "")
 +    }
@@ -8988,11 +9398,20 @@ index c5e2b5f..6c6635e 100644
 +        const aps = new Map()
 +        const savedBySsid = new Map()
 +        const active = new Set()
++        let topPriority = -Infinity
++        let firstUuid = ""
          for (const line of text.split("\n")) {
 -            if (line.trim() === "")
 +            if (line.startsWith("K|")) {
 +                const p = line.split("|")
-+                const ssid = p.slice(2).join("|")
++                const priority = parseInt(p[2], 10) || 0
++                if (priority > topPriority) {
++                    topPriority = priority
++                    firstUuid = p[1]
++                } else if (priority === topPriority) {
++                    firstUuid = ""   // a tie: NetworkManager takes the one used last
++                }
++                const ssid = p.slice(3).join("|")
 +                if (ssid !== "" && !savedBySsid.has(ssid))
 +                    savedBySsid.set(ssid, p[1])
 +            } else if (line.startsWith("A|")) {
@@ -9043,6 +9462,7 @@ index c5e2b5f..6c6635e 100644
 +                secured: n.secured,
 +                connected: n.connected || (uuid !== "" && active.has(uuid)),
 +                saved: uuid !== "",
++                first: uuid !== "" && uuid === firstUuid,
 +                uuid: uuid
              })
          }
@@ -9065,7 +9485,7 @@ index c5e2b5f..6c6635e 100644
      }
  
      Process {
-@@ -1342,49 +1446,73 @@ Scope {
+@@ -1342,49 +1462,79 @@ Scope {
          }
      }
  
@@ -9094,6 +9514,8 @@ index c5e2b5f..6c6635e 100644
 +    //            half-made profile behind (it would fail the same way next time)
 +    //   down     disconnect (the active profile, by uuid)
 +    //   forget   delete the saved profile
++    //   first    above every other saved network; the others keep their priorities
++    //   notfirst level with the highest of the others
 +    readonly property string wifiActionScript: [
 +        "mode=$1; ssid=$2; uuid=$3; pass=$4",
 +        "wifi_uuids() { nmcli -t -f UUID,TYPE connection show 2>/dev/null | awk -F: '$2 == \"802-11-wireless\" { print $1 }'; }",
@@ -9107,6 +9529,10 @@ index c5e2b5f..6c6635e 100644
 +        "  if [ $rc -ne 0 ]; then for u in $(wifi_uuids); do printf '%s\\n' \"$before\" | grep -qxF \"$u\" || nmcli connection delete uuid \"$u\" >/dev/null 2>&1; done; fi ;;",
 +        "down) out=$(nmcli connection down uuid \"$uuid\" 2>&1); rc=$? ;;",
 +        "forget) out=$(nmcli connection delete uuid \"$uuid\" 2>&1); rc=$? ;;",
++        "first|notfirst)",
++        "  top=$(nmcli -t -f UUID,TYPE,AUTOCONNECT-PRIORITY connection show 2>/dev/null | awk -F: -v own=\"$uuid\" '$2 == \"802-11-wireless\" && $1 != own && (!seen++ || $3 > top) { top = $3 } END { print top + 0 }')",
++        "  [ $mode = first ] && top=$((top + 1))",
++        "  out=$(nmcli connection modify uuid \"$uuid\" connection.autoconnect-priority \"$top\" 2>&1); rc=$? ;;",
 +        "*) out='unknown action'; rc=2 ;;",
 +        "esac",
 +        "printf 'RC=%s\\n%s\\n' \"$rc\" \"$out\""
@@ -9169,7 +9595,7 @@ index c5e2b5f..6c6635e 100644
 +        onTriggered: root.wifiConnectError = ""
      }
  
-     property var bluetoothDevices: []      // [{address, name, connected, battery}]
+     property var bluetoothDevices: []      // [{address, name, connected, battery, icon}]
 diff --git a/sekaipop/services/RegionService.qml b/sekaipop/services/RegionService.qml
 index 7d692b9..4da827f 100644
 --- a/sekaipop/services/RegionService.qml
@@ -9190,7 +9616,7 @@ index 7d692b9..4da827f 100644
          // take it down at once and open the picker once it is really gone.
          if (root.previewShown || Date.now() - root.previewHiddenAt < 450) {
 diff --git a/sekaipop/services/SettingsService.qml b/sekaipop/services/SettingsService.qml
-index 0e76de0..cfcd0a5 100644
+index c5de125..786bab6 100644
 --- a/sekaipop/services/SettingsService.qml
 +++ b/sekaipop/services/SettingsService.qml
 @@ -78,6 +78,8 @@ Singleton {
@@ -9219,7 +9645,7 @@ index 0e76de0..cfcd0a5 100644
          // ===== System updates =====
          "updates.nudgeAt": 30,          // from this many updates the badge asks for attention
          "updates.aur": true,            // count AUR updates too (yay / paru, when installed)
-@@ -178,7 +181,8 @@ Singleton {
+@@ -189,7 +192,8 @@ Singleton {
          "overview.style": "board",
          // The film strip (Overview.qml): a vertical column of workspace cards.
          "overview.position": "center",  // which side of the screen it sits on: left | center | right
@@ -9230,10 +9656,10 @@ index 0e76de0..cfcd0a5 100644
          // each means "not set here": the plugin's own config (hyprland.lua) is then
          // left alone. They are applied live by ScrollOverviewService, never written
 diff --git a/sekaipop/services/ThemeService.qml b/sekaipop/services/ThemeService.qml
-index a862711..e0aa708 100644
+index 52cb0af..c8983d2 100644
 --- a/sekaipop/services/ThemeService.qml
 +++ b/sekaipop/services/ThemeService.qml
-@@ -54,7 +54,7 @@ Singleton {
+@@ -59,7 +59,7 @@ Singleton {
      id: root
  
      readonly property var baseGroups: [
@@ -9242,7 +9668,7 @@ index a862711..e0aa708 100644
          { id: "leoneed", name: "Leo/need", c: { border: "#2d3775", A: "#8ea3ff", B: "#9fd8ff", deep: "#181e3f", rimHi: "#808bce", bezel: "#2a3265", wallLight: "#a8b0de", wallMid: "#4958b8", wallDark: "#313a75", hardware: "#12162e", divider: "#dee1f2", lens: "#5968b3", glint: "#c1ccff", hoverTint: "#f1f9ff", boardBg: "#f3f8fb", boardDot: "#cfdde6" } },
          { id: "mmj", name: "MORE MORE JUMP!", c: { border: "#39662d", A: "#a4ee55", B: "#7fe9a8", deep: "#223c1b", rimHi: "#93c985", bezel: "#38622d", wallLight: "#b6daac", wallMid: "#64b150", wallDark: "#427135", hardware: "#192c14", divider: "#e3f1df", lens: "#69a33f", glint: "#cdf6a2", hoverTint: "#ecfcf2", boardBg: "#f3fbf6", boardDot: "#cfe6d8" } },
          { id: "vbs", name: "Vivid BAD SQUAD", c: { border: "#561938", A: "#ff5c9a", B: "#ff96c0", deep: "#43142c", rimHi: "#d777a8", bezel: "#6d2248", wallLight: "#e4a2c4", wallMid: "#c53c82", wallDark: "#7d2954", hardware: "#320e20", divider: "#f5dbe8", lens: "#a23764", glint: "#ffa5c7", hoverTint: "#ffeff6", boardBg: "#fbf3f6", boardDot: "#e6cfd8" } },
-@@ -71,11 +71,11 @@ Singleton {
+@@ -76,11 +76,11 @@ Singleton {
      // can pick up a tint. `mono: true` tells the few places that work out colours from
      // a hue (the lockscreen, the pastel attribute icons, the system scheme, Discord)
      // to stay grey as well. Tweak any grey right here.
@@ -9255,7 +9681,39 @@ index a862711..e0aa708 100644
 +        { id: "mono", name: "Monochrome", c: { mono: true, border: "#303030", A: "#f4f4f4", B: "#bdbdbd", deep: "#1a1a1a", rimHi: "#9a9a9a", bezel: "#333333", wallLight: "#bcbcbc", wallMid: "#757575", wallDark: "#4a4a4a", hardware: "#121212", divider: "#ececec", lens: "#6a6a6a", glint: "#d0d0d0", hoverTint: "#e9e9e9", boardBg: "#f4f4f4", boardDot: "#d4d4d4", lockMint: "#e6e6e6", lockPink: "#9e9e9e" } }
      ]
  
-     // The base groups plus the wallpaper theme. The matugen row carries the
+     // The base groups plus the wallpaper theme, then the custom palettes. The matugen row
+diff --git a/sekaipop/services/UserIdentity.qml b/sekaipop/services/UserIdentity.qml
+new file mode 100644
+index 0000000..d86939e
+--- /dev/null
++++ b/sekaipop/services/UserIdentity.qml
+@@ -0,0 +1,26 @@
++pragma Singleton
++import QtQuick
++import Quickshell
++import Quickshell.Io
++
++// The name to show for whoever is logged in: the account's full name ("chfn -f K"), which the
++// login screen uses as well, or the login name when no full name was set.
++Singleton {
++    id: root
++
++    readonly property string login: Quickshell.env("USER") || "user"
++    readonly property string name: {
++        const entry = accounts.text().split("\n").find(line => line.startsWith(root.login + ":"))
++        // name:password:uid:gid:full name,room,phone:home:shell
++        const fullName = entry ? (entry.split(":")[4] || "").split(",")[0].trim() : ""
++        return fullName || root.login
++    }
++
++    FileView {
++        id: accounts
++        path: "/etc/passwd"
++        blockLoading: true
++        watchChanges: true
++        onFileChanged: reload()
++    }
++}
 diff --git a/sekaipop/services/VisualizerService.qml b/sekaipop/services/VisualizerService.qml
 index d2aaa05..a410404 100644
 --- a/sekaipop/services/VisualizerService.qml
@@ -9460,10 +9918,10 @@ literal 0
 HcmV?d00001
 
 diff --git a/sekaipop/shell.qml b/sekaipop/shell.qml
-index 443b222..e5d05db 100644
+index b23c644..92cd8fb 100644
 --- a/sekaipop/shell.qml
 +++ b/sekaipop/shell.qml
-@@ -244,6 +244,8 @@ ShellRoot {
+@@ -249,6 +249,8 @@ ShellRoot {
          doNotDisturb: !quickState.notificationsOn
          quietWhenFullscreen: SettingsService.flag("notify.quietFullscreen")
          alertStyle: SettingsService.get("notify.style")

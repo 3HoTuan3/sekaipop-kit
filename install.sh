@@ -4,11 +4,11 @@
 #   --yes         no questions
 #   --sddm NAME   login screen: simple (default), another from bin/sekai-sddm --list, or none
 #   --no-deps     install no packages
-# Run as a normal user on Arch / CachyOS / EndeavourOS. Your old configs are kept as backups.
+# Run as a normal user on Arch (and distros based on it) or Fedora. Your old configs are kept as backups.
 set -euo pipefail
 
 SEKAIPOP_REPO=https://github.com/Blapples/SekaiPop.git
-SEKAIPOP_COMMIT=5234432ba51d054a8505fe3516b316bdecf2494e   # the version the patch was made for
+SEKAIPOP_COMMIT=eb0b04b73c57ebe7717b941855e791ef2413421c   # the version the patch was made for
 KIT=$(cd "$(dirname "$0")" && pwd)
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -35,6 +35,9 @@ step() { printf '\n\e[1;36m== %s\e[0m\n' "$1"; }
 warn() { printf '\e[33m! %s\e[0m\n' "$1"; }
 die() { printf '\e[31mx %s\e[0m\n' "$1" >&2; exit 1; }
 
+# shellcheck source=lib/fedora.sh
+. "$KIT/lib/fedora.sh"
+
 # Copy a file over an existing one, keeping the old one when it differs.
 put() { # put <source> <destination>
     if [ -f "$2" ] && ! cmp -s "$1" "$2"; then
@@ -46,12 +49,29 @@ put() { # put <source> <destination>
 
 check_system() {
     [ "$(id -u)" != 0 ] || die "Chạy bằng user thường, đừng dùng root."
-    command -v pacman >/dev/null || die "Kit này chỉ hỗ trợ Arch và các distro dựa trên Arch."
-    command -v git >/dev/null || sudo pacman -S --needed --noconfirm git
+    if command -v pacman >/dev/null; then
+        distro=arch
+        command -v git >/dev/null || sudo pacman -S --needed --noconfirm git
+    elif [ -f /etc/fedora-release ]; then
+        distro=fedora
+        check_fedora
+    else
+        die "Kit hỗ trợ Arch (và distro dựa trên Arch) hoặc Fedora."
+    fi
+}
+
+# On Arch, SekaiPop's own installer (next step) installs the packages, after a system update.
+install_packages() {
+    step "1/5 Gói phần mềm"
+    if [ "$deps" = 0 ]; then echo "Bỏ qua (--no-deps)"; return; fi
+    if [ "$distro" = arch ]; then echo "Cài cùng SekaiPop ở bước sau"; return; fi
+    install_fedora_packages
+    install_fedora_fonts
+    enable_fedora_services
 }
 
 install_shell() {
-    step "1/5 SekaiPop (tải từ GitHub gốc, commit ${SEKAIPOP_COMMIT:0:7}) + bản vá"
+    step "2/5 SekaiPop (tải từ GitHub gốc, commit ${SEKAIPOP_COMMIT:0:7}) + bản vá"
     mkdir -p "$(dirname "$SOURCE")"
     [ -d "$SOURCE/.git" ] || git clone -q "$SEKAIPOP_REPO" "$SOURCE"
     git -C "$SOURCE" cat-file -e "$SEKAIPOP_COMMIT" 2>/dev/null || git -C "$SOURCE" fetch -q origin
@@ -60,15 +80,15 @@ install_shell() {
     git -C "$SOURCE" apply --whitespace=nowarn "$KIT/patches/sekaipop.patch"
     local options=(--hypr full --kitty keep)
     [ "$yes" = 1 ] && options+=(--yes)
-    [ "$deps" = 0 ] && options+=(--no-deps)
+    # Its dependency step is pacman only; on Fedora install_packages has done that job.
+    if [ "$deps" = 0 ] || [ "$distro" = fedora ]; then options+=(--no-deps); fi
     "$SOURCE/install.sh" "${options[@]}" || warn "Installer của SekaiPop báo lỗi ở trên; vẫn cài tiếp phần còn lại."
     [ -f "$CONFIG/quickshell/sekaipop/shell.qml" ] || die "SekaiPop chưa được cài."
-}
-
-install_packages() {
-    step "2/5 Gói cần thêm"
-    if [ "$deps" = 0 ]; then echo "Bỏ qua (--no-deps)"; return; fi
-    sudo pacman -S --needed --noconfirm rofi imagemagick breeze-icons libnotify curl zstd matugen
+    if [ "$distro" = fedora ]; then
+        rebuild_shaders_for_older_qt
+    elif [ "$deps" = 1 ]; then
+        sudo pacman -S --needed --noconfirm rofi imagemagick breeze-icons libnotify curl zstd matugen
+    fi
 }
 
 download_wallpaper() { # download_wallpaper <file> <url> <sha256>
@@ -135,11 +155,16 @@ install_login_screen() {
 }
 
 check_system
-install_shell
 install_packages
+install_shell
 install_presets
 install_desktop
 install_login_screen
+
+# A dropped download leaves a package out, and SekaiPop's installer goes on without it.
+for program in Hyprland qs matugen; do
+    command -v "$program" >/dev/null || die "Thiếu $program: có gói chưa tải được. Chạy lại ./install.sh."
+done
 
 step "Xong"
 [ -d "$BACKUP" ] && echo "File cũ của bạn: $BACKUP"

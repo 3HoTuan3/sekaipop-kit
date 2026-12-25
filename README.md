@@ -1,84 +1,109 @@
 # SekaiPop Kit
 
-Bộ cài một lệnh cho [SekaiPop](https://github.com/Blapples/SekaiPop), desktop shell chạy trên Hyprland và Quickshell. Kit tải SekaiPop từ repo gốc ở một phiên bản cố định, áp bản vá, rồi cài thêm preset, icon thư mục, phím tắt và màn hình đăng nhập SDDM.
+Bộ cài một lệnh cho [SekaiPop](https://github.com/Blapples/SekaiPop), desktop shell chạy trên Hyprland và Quickshell. Dùng được trên **Arch Linux** và **Fedora**.
 
-Đây là bản tùy biến không chính thức. Nếu cần SekaiPop nguyên gốc và mới nhất, hãy dùng repo gốc.
+Kit lấy SekaiPop từ repo gốc, áp bản vá, rồi cài thêm preset, icon thư mục và màn hình đăng nhập SDDM. Đây là bản tùy biến không chính thức; nếu cần SekaiPop nguyên gốc, hãy dùng repo gốc.
 
-## Yêu cầu
+> [!IMPORTANT]
+> Bộ cài thay config Hyprland của bạn và cài thêm nhiều gói. Hãy tạo điểm khôi phục bằng `timeshift` hoặc `snapper` trước khi chạy.
 
-- Arch Linux, CachyOS hoặc EndeavourOS
-- Hyprland 0.55 trở lên
-- User thường có quyền `sudo`
-- Driver GPU đã cài sẵn; kit không đụng tới driver
+## Hỗ trợ
+
+| Hệ điều hành | Nguồn gói |
+|---|---|
+| Arch Linux, CachyOS, EndeavourOS | Repo chính thức và AUR |
+| Fedora 44, 45 | Repo chính thức và COPR [`lionheartp/Hyprland`](https://copr.fedorainfracloud.org/coprs/lionheartp/Hyprland/) |
+
+## Trước khi cài
+
+- Dùng user thường có quyền `sudo`, không chạy bằng root.
+- Cập nhật hệ thống và khởi động lại nếu có kernel mới.
+- **NVIDIA:** tự cài driver trước. Kit không đụng tới driver.
 
 ## Cài đặt
 
+**Arch**
+
 ```bash
-git clone https://github.com/khang-ngo4444/sekaipop-kit
-cd sekaipop-kit
+sudo pacman -S --needed git
+git clone --depth=1 https://github.com/khang-ngo4444/sekaipop-kit ~/sekaipop-kit
+cd ~/sekaipop-kit
 ./install.sh
 ```
 
-Cài xong, đăng xuất và chọn phiên **Hyprland** (không phải uwsm).
+**Fedora**
 
-| Tùy chọn | Tác dụng |
-|---|---|
-| `--yes` | Không hỏi xác nhận |
-| `--sddm TÊN` | Chọn màn hình đăng nhập, mặc định `simple`; `none` để bỏ qua |
-| `--no-deps` | Không cài gói |
+```bash
+sudo dnf install git
+git clone --depth=1 https://github.com/khang-ngo4444/sekaipop-kit ~/sekaipop-kit
+cd ~/sekaipop-kit
+./install.sh
+```
 
-Cập nhật bằng `git pull && ./install.sh`.
+Cài xong, khởi động lại và chọn phiên **Hyprland** ở màn hình đăng nhập, không chọn bản *uwsm*. Nhấn `Super + /` để xem mọi phím tắt.
+
+## Có gì khác bản gốc
+
+- **Quick Panel:** nút xếp theo lưới như điện thoại, thông báo dễ đọc hơn và kéo rộng được.
+- **Màn hình khóa:** thêm kiểu Calm, gõ phím tạo gợn sóng, có nút điều khiển nhạc.
+- **Wi-Fi:** kết nối, quên mạng, nhập lại mật khẩu và chọn mạng nối trước, ngay trong danh sách.
+- **Thông báo:** app ưu tiên vẫn báo khi bật Không làm phiền.
+- **Bar và Overview:** không còn chồng chữ khi thiếu chỗ.
+- **Thêm:** 11 preset, Alt+Tab kiểu Windows, 12 màn hình đăng nhập.
+- **Bỏ:** equalizer Sekai Pad.
+
+Toàn bộ thay đổi nằm trong [`patches/sekaipop.patch`](patches/sekaipop.patch), dựa trên commit [`eb0b04b`](https://github.com/Blapples/SekaiPop/commit/eb0b04b73c57ebe7717b941855e791ef2413421c).
+
+## Sau khi cài
+
+**Cập nhật**
+
+```bash
+cd ~/sekaipop-kit && git pull && ./install.sh
+```
 
 > [!WARNING]
-> Không dùng nút **Update now** trong Settings của SekaiPop: nó ghi đè bản vá bằng bản gốc. Nếu lỡ bấm, chạy lại `./install.sh`.
+> Không dùng nút **Update now** trong Settings của SekaiPop: nó ghi đè bản vá. Nếu lỡ bấm, chạy lại `./install.sh`.
 
-## Thay đổi so với bản gốc
+**Đổi màn hình đăng nhập:** chạy `sekai-sddm` rồi chọn trong danh sách.
 
-Bản vá [`patches/sekaipop.patch`](patches/sekaipop.patch) dựa trên commit [`5234432`](https://github.com/Blapples/SekaiPop/commit/5234432ba51d054a8505fe3516b316bdecf2494e).
+**Đang dùng GDM hoặc trình đăng nhập khác:** kit không tự thay. Muốn chuyển sang SDDM:
 
-- **Quick Panel:** chữ thông báo lớn hơn, danh sách mở rộng khi cuộn, có hiệu ứng và tên nút khi trỏ chuột.
-- **Màn hình khóa:** thêm kiểu Calm, không có ô mật khẩu, gõ phím tạo gợn sóng.
-- **Wi-Fi:** kết nối, ngắt, quên mạng và nhập lại mật khẩu sai ngay trong danh sách.
-- **Thông báo:** app ưu tiên vẫn báo khi bật Không làm phiền; bấm vào thì chuyển tới cửa sổ.
-- **Bar và Overview:** không còn chồng chữ khi thiếu chỗ; Overview nằm ngang.
-- **Chụp vùng màn hình:** không còn kẹt khi chơi game toàn màn hình.
-- **Đã bỏ:** equalizer Sekai Pad.
+```bash
+sudo systemctl disable gdm
+sudo systemctl enable sddm
+```
 
-Kit còn có 11 preset, Alt+Tab kiểu Windows và 12 màn hình đăng nhập. Chạy `sekai-sddm` để đổi màn hình đăng nhập.
+**Thêm phím tắt riêng:** sửa `~/.config/hypr/custom/keybinds.lua`. Lần cài sau sẽ thay file này, bản cũ nằm trong thư mục sao lưu.
 
-## Phím tắt
+## Lỗi thường gặp
 
-| Phím | Tác dụng |
-|---|---|
-| `Super + /` | Xem mọi phím tắt |
-| `Super + N` | Quick Panel |
-| `Super + I` | Settings |
-| `Super + L` | Khóa màn hình |
-| `Super + T` | Menu preset |
-| `Super + F9` | Preset ngẫu nhiên |
-| `Super + Q` | Đóng cửa sổ; game Steam và Discord thì thoát hẳn |
-| `Super + Shift + Q` | Buộc dừng ứng dụng, mất dữ liệu chưa lưu |
-
-Phím riêng đặt trong `~/.config/hypr/custom/keybinds.lua`. Chạy lại `install.sh` sẽ thay file này và giữ bản cũ trong thư mục sao lưu.
-
-## Sao lưu và khôi phục
-
-| Phần | Cách khôi phục |
-|---|---|
-| Config Hyprland | `~/.cache/sekaipop-kit/SekaiPop/install.sh --restore` |
-| File khác bị thay | Chép lại từ `~/.config/sekaipop-kit-backup-*` |
-| Màn hình đăng nhập | Xóa `/etc/sddm.conf.d/zz-sekai-theme.conf`; nếu có `/etc/sddm.conf.before-sekai` thì chép đè lên `/etc/sddm.conf` |
-
-## Xử lý sự cố
-
-- **Shell không khởi động:** xem `qs -c sekaipop log` và kiểm tra đã chọn đúng phiên Hyprland.
+- **Đăng nhập vào chỉ thấy màn hình trống:** kiểm tra đã chọn phiên Hyprland thường, rồi xem `qs -c sekaipop log`.
 - **Báo "is not a type" sau khi cập nhật:** chạy `qs kill -c sekaipop; qs -c sekaipop -d`.
-- **Thiếu preset:** lỗi mạng khi tải, chạy lại `./install.sh`.
+- **Báo thiếu gói hoặc thiếu preset:** mạng bị ngắt khi tải, chạy lại `./install.sh`.
+- **Fedora, màn hình đăng nhập động không chạy video:** cài `ffmpeg` từ [RPM Fusion](https://rpmfusion.org/Configuration), hoặc chọn theme tĩnh.
+- **Fedora, không hiện số gói cần cập nhật:** SekaiPop chỉ đếm được gói của Arch.
 
-Lỗi do bản vá xin báo tại repo này, không báo cho tác giả SekaiPop.
+Lỗi khác xin báo ở [Issues](https://github.com/khang-ngo4444/sekaipop-kit/issues) của repo này, không báo cho tác giả SekaiPop.
 
-## Giấy phép và nguồn
+## Khôi phục
 
-Phát hành theo [GPL-3.0](LICENSE), giống SekaiPop. Kit dựa trên [SekaiPop](https://github.com/Blapples/SekaiPop) của Blapples và [dots-hyprland](https://github.com/end-4/dots-hyprland) của end-4. Nguồn của theme SDDM và icon nằm trong [NOTICE.md](NOTICE.md).
+```bash
+~/.cache/sekaipop-kit/SekaiPop/install.sh --restore   # trả lại config Hyprland cũ
+sudo rm /etc/sddm.conf.d/zz-sekai-theme.conf          # trả lại màn hình đăng nhập cũ
+```
 
-Dự án fan không chính thức, không liên kết với SEGA, Colorful Palette hay Crypton Future Media.
+Các file khác bị thay nằm trong `~/.config/sekaipop-kit-backup-*`. Nếu có `/etc/sddm.conf.before-sekai`, chép nó đè lên `/etc/sddm.conf`.
+
+## Cảm ơn
+
+- [SekaiPop](https://github.com/Blapples/SekaiPop) của Blapples, nền tảng của bộ này.
+- [dots-hyprland](https://github.com/end-4/dots-hyprland) của end-4, config Hyprland mà SekaiPop dựa vào.
+- [Arch-Hyprland](https://github.com/JaKooLit/Arch-Hyprland) và [Fedora-Hyprland](https://github.com/JaKooLit/Fedora-Hyprland) của JaKooLit, mẫu cho cách trình bày bộ cài.
+- [COPR Hyprland](https://copr.fedorainfracloud.org/coprs/lionheartp/Hyprland/) của lionheartp cho Fedora.
+
+Nguồn của theme SDDM và icon nằm trong [NOTICE.md](NOTICE.md).
+
+## Giấy phép
+
+[GPL-3.0](LICENSE), giống SekaiPop. Dự án fan không chính thức, không liên kết với SEGA, Colorful Palette hay Crypton Future Media.

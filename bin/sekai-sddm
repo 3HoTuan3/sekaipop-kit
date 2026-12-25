@@ -64,7 +64,11 @@ done
 [ -n "$row" ] || die "không có theme '$choice' (xem: sekai-sddm --list)"
 IFS=$'\t' read -r name theme config _ <<< "$row"
 
-sudo pacman -S --needed --noconfirm sddm qt6-svg qt6-5compat qt6-virtualkeyboard qt6-multimedia-ffmpeg qt6-imageformats
+if command -v pacman >/dev/null; then
+    sudo pacman -S --needed --noconfirm sddm qt6-svg qt6-5compat qt6-virtualkeyboard qt6-multimedia-ffmpeg qt6-imageformats
+else
+    sudo dnf install -y sddm qt6-qtsvg qt6-qt5compat qt6-qtvirtualkeyboard qt6-qtmultimedia qt6-qtimageformats
+fi
 mkdir -p "$CACHE"
 fonts=$CACHE/$theme/Fonts
 case "$theme" in
@@ -111,7 +115,10 @@ fi
 manager=$(readlink /etc/systemd/system/display-manager.service || true)
 case "$manager" in
     */sddm.service) ;;
-    "") sudo systemctl enable sddm.service ;;
+    "")
+        sudo systemctl enable sddm.service
+        sudo systemctl set-default graphical.target   # a minimal install starts in text mode
+        ;;
     *) echo "Máy đang dùng ${manager##*/}. Muốn đổi sang SDDM: sudo systemctl disable ${manager##*/} && sudo systemctl enable sddm"; exit 0 ;;
 esac
 echo "Xong: màn hình đăng nhập '$name' hiện ở lần đăng xuất hoặc khởi động sau."
