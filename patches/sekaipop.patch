@@ -247,18 +247,111 @@ index aa13f10..33de30f 100644
      { id: "desktopedit", group: "Shell", name: "Edit desktop", call: "desktopedit toggle" },
      { id: "focus", group: "Shell", name: "Toggle focus mode", call: "focus toggle" },
 diff --git a/sekaipop/modules/common/functions/QuickTiles.js b/sekaipop/modules/common/functions/QuickTiles.js
-index 993e2f0..9d0a472 100644
+index 993e2f0..5671969 100644
 --- a/sekaipop/modules/common/functions/QuickTiles.js
 +++ b/sekaipop/modules/common/functions/QuickTiles.js
-@@ -86,7 +86,7 @@ function unitsOf(size) {
+@@ -37,7 +37,6 @@ function isAction(id) {
+ var defaultTiles = [
+     { id: "network", size: "big" },
+     { id: "bluetooth", size: "big" },
+-    { id: "keepAwake", size: "small" },
+     { id: "microphone", size: "big" },
+     { id: "speaker", size: "big" },
+     { id: "notifications", size: "small" },
+@@ -63,7 +62,7 @@ var maxHeight = 380      // beyond this the notifications card would get too sho
+ // so a 2-column row of two big buttons still leaves its right edge free.
+ var minColumns = 1
+ var maxColumns = 5
+-var defaultColumns = 5
++var defaultColumns = 3
+ 
+ function clampColumns(columns) {
+     var c = Math.round(Number(columns))
+@@ -86,7 +85,13 @@ function unitsOf(size) {
  }
  
  function heightOf(tile) {
 -    return isSlider(tile.id) && tile.size !== "small" ? sliderHeight : baseHeight
 +    return baseHeight
++}
++
++// Is a button of this size drawn as an icon alone? Not in the 1 and 2 column layouts: there
++// even a small button is wide enough to carry its name.
++function isRound(size, columns) {
++    return size === "small" && columns > 2
  }
  
  // The size the resize badge switches the button at `index` to: small ->
+@@ -110,21 +115,14 @@ function nextSize(tiles, index, columns) {
+ // slots[i] = { x, y, w, rowH, oy, row } for tiles[i]: x and y are the row's
+ // left edge and top, measured from the grid's top-left; w is how wide the
+ // button is drawn; oy is how far down inside the row the button itself
+-// sits (centres it against a taller neighbour, or with `topAlign` lines it
+-// up with it, see below); rowH is the row's height.
+-//
+-// `topAlign` (the Quick Panel's 2D look): a button next to a volume slider is
+-// level with the slider's pill instead of centred against the whole slider
+-// (pill + its bar underneath), which put a round button (the bell next to the
+-// Microphone and Speaker) 11px lower than the pills beside it. The round
+-// ones keep the 2px they sit low in any row.
++// sits; rowH is the row's height.
+ //
+ // Responsive: a row that is full — every row but the last, or the last one
+ // when it holds `columns` buttons — stretches its buttons (in proportion to
+ // their size) to fill the whole 514px. Two big buttons in a 2-column row are
+ // 247 wide each, five small ones in a 5-column row 86.8 (rounded). The last
+ // row, when it has room left, keeps the natural widths.
+-function pack(tiles, columns, topAlign) {
++function pack(tiles, columns) {
+     var cols = clampColumns(columns === undefined ? maxColumns : columns)
+     var slots = []
+     var rowHeights = []
+@@ -134,7 +132,10 @@ function pack(tiles, columns, topAlign) {
+     var inRow = 0   // buttons so far in this row
+     for (var i = 0; i < tiles.length; i++) {
+         var w = widthOf(tiles[i].size)
+-        if (x > 0 && (x + w > contentWidth || inRow >= cols)) {
++        // Round buttons keep to rows of their own: next to wide ones they leave those too
++        // little room for their names.
++        var mixed = i > 0 && isRound(tiles[i].size, cols) !== isRound(tiles[i - 1].size, cols)
++        if (x > 0 && (x + w > contentWidth || inRow >= cols || mixed)) {
+             row++
+             x = 0
+             inRow = 0
+@@ -154,9 +155,13 @@ function pack(tiles, columns, topAlign) {
+             baseSum += slots[members[m]].w
+         var full = r0 < rowMembers.length - 1 || n >= cols
+         var factor = full ? (contentWidth - gap * (n - 1)) / baseSum : 1
++        // Round buttons stay round, in the middle of their row.
++        var round = isRound(tiles[members[0]].size, cols)
++        if (round)
++            factor = 1
+         var done = 0      // base width handled so far
+         var used = 0      // drawn width handed out so far
+-        var rx = 0
++        var rx = round ? Math.round((contentWidth - baseSum - gap * (n - 1)) / 2) : 0
+         for (var k = 0; k < n; k++) {
+             var slot = slots[members[k]]
+             done += slot.w
+@@ -175,15 +180,11 @@ function pack(tiles, columns, topAlign) {
+     }
+     for (var j = 0; j < slots.length; j++) {
+         var rh = rowHeights[slots[j].row]
+-        var th = heightOf(tiles[j])
+         slots[j].y = rowY[slots[j].row]
+         slots[j].rowH = rh
+-        // The round buttons sit 2px low in a plain row (as in the Figma
+-        // frames); in a taller row everything is just centred.
+-        slots[j].oy = topAlign
+-            ? (tiles[j].size === "small" ? 2 : 0)
+-            : Math.floor((rh - th) / 2)
+-              + (rh === baseHeight && tiles[j].size === "small" ? 2 : 0)
++        // The round buttons sit 2px low (as in the Figma frames). Everything hangs from the
++        // row's top, so a button with a name under it stays level with its neighbours.
++        slots[j].oy = tiles[j].size === "small" ? 2 : 0
+     }
+     return { slots: slots, rows: rowHeights.length, height: rowHeights.length === 0 ? 0 : y - rowGap }
+ }
 diff --git a/sekaipop/modules/common/widgets/OutlinedText.qml b/sekaipop/modules/common/widgets/OutlinedText.qml
 new file mode 100644
 index 0000000..3d2c707
@@ -304,6 +397,29 @@ index 0000000..3d2c707
 +        }
 +    }
 +}
+diff --git a/sekaipop/modules/common/widgets/WheelScroll.qml b/sekaipop/modules/common/widgets/WheelScroll.qml
+index 2088536..bff02a6 100644
+--- a/sekaipop/modules/common/widgets/WheelScroll.qml
++++ b/sekaipop/modules/common/widgets/WheelScroll.qml
+@@ -32,6 +32,10 @@ Item {
+     // True while a glide is running (lists can use it, e.g. to pause hover effects).
+     readonly property bool gliding: glide.running
+ 
++    // Every wheel step, also one the list has no room left for (> 0 = up). The phone's
++    // notification sheet goes up and down with it.
++    signal wheeled(real delta)
++
+     // Stops a glide in progress (for code that moves the list itself).
+     function cancel() {
+         glide.stop()
+@@ -74,6 +78,7 @@ Item {
+                 * (px ? root.pixelFactor : root.step / Theme.wheelStep)
+                 if (d === 0)
+                     return
++                root.wheeled(d)
+ 
+                     // The same range a drag can reach: the list's own top / bottom
+                     // margin is scroll room too (the phone's notification list keeps
 diff --git a/sekaipop/modules/common/widgets/WheelStep.qml b/sekaipop/modules/common/widgets/WheelStep.qml
 new file mode 100644
 index 0000000..47ce3f1
@@ -3894,6 +4010,540 @@ index 08e30d6..d8217e7 100644
      // ===== the wash: the screen's own white over the picture =====
      Rectangle {
          anchors.fill: parent
+diff --git a/sekaipop/modules/sekai/lock/LockCalm.qml b/sekaipop/modules/sekai/lock/LockCalm.qml
+new file mode 100644
+index 0000000..2530365
+--- /dev/null
++++ b/sekaipop/modules/sekai/lock/LockCalm.qml
+@@ -0,0 +1,386 @@
++import Quickshell
++import QtQuick
++import QtQuick.Effects
++import qs.services
++import qs.modules.common
++import qs.modules.common.widgets
++
++// The Calm lockscreen: your wallpaper and the time. There is no password field: just type,
++// and press Enter. A dot per character shows low on the centre line while there is
++// something typed, and the reason if a try fails. What is only useful at a glance (the
++// song, the keyboard layout, the battery) sits small in the bottom corners.
++//
++// Text that lies on the wallpaper is white on a scrim with a soft shadow, and everything
++// else has a dark plate of its own, so it reads on a bright picture as well as on a dark one.
++//
++// Same job and same interface as LockSurface.qml (the gacha look); LockHost.qml picks
++// between them. Pure UI: the password is in LockContext.qml, shared by every monitor.
++//
++// The picture and the time lie under water: every character typed is a drop on it, and the
++// rings run out over the screen (LockRipples.qml). The dots float on top. Nothing moves
++// until you type, so a locked screen costs the GPU nothing.
++Item {
++    id: root
++
++    // The shared LockContext.
++    required property var context
++    property real uiScale: 1
++    // Which monitor this is, so it shows THAT monitor's wallpaper.
++    property string screenName: ""
++
++    readonly property bool use24h: SettingsService.flag("time.use24h")
++    readonly property bool blurWallpaper: SettingsService.flag("lock.blur")
++    readonly property string wallpaperFile: WallpaperService.lockImagePathFor(root.screenName)
++
++    readonly property real u: Math.max(0.55, root.height / 1080) * root.uiScale
++    function px(n) {
++        return Math.round(n * root.u)
++    }
++
++    // LockRing.qml waits for this so the ring never runs over a half-loaded picture.
++    readonly property bool wallpaperReady: wallpaper.status !== Image.Loading
++
++    readonly property int maxDots: 16
++    readonly property bool failed: root.context.failureText !== ""
++    readonly property int textLength: root.context.currentText.length
++    readonly property bool hasText: root.textLength > 0
++    // The reader has something to say, and neither a failure nor the dots need the place.
++    readonly property bool fprintSpeaks: root.context.fprintListening && !root.failed && !root.hasText
++    readonly property bool animations: SettingsService.flag("lock.animations")
++    property int previousLength: 0
++    onTextLengthChanged: {
++        const typed = root.textLength > root.previousLength
++        root.previousLength = root.textLength
++        // Emptied at once: a failed try or Esc, not a key that touches the water.
++        if (!root.animations || !root.hasText)
++            return
++        ripples.dropAnywhere(typed ? 1 : 0.4)
++        if (typed)
++            bob.restart()
++    }
++
++    // A drop where the dots are.
++    function dropAtDots(strength) {
++        if (root.animations)
++            ripples.drop(0.5, (dots.y + dots.height / 2) / root.height, strength)
++    }
++    // Kept after the failure clears so the message fades out with its words still in it.
++    property string lastFailure: ""
++
++    readonly property color accent: LockPalette.cB
++    readonly property color errorColor: "#ffb3b8"
++
++    focus: true
++
++    component Label: Text {
++        color: "white"
++        font.family: Theme.fontFamily
++        font.pixelSize: root.px(22)
++        font.weight: Font.Bold
++        font.styleName: Theme.fontStyleBold
++    }
++
++    // A small dark plate for the corners.
++    component Capsule: Rectangle {
++        default property alias content: capsuleRow.data
++        height: root.px(52)
++        width: capsuleRow.implicitWidth + root.px(40)
++        radius: height / 2
++        color: LockPalette.cap
++
++        Row {
++            id: capsuleRow
++            anchors.centerIn: parent
++            spacing: root.px(10)
++        }
++    }
++
++    // ===== keyboard =====
++    Keys.onPressed: event => {
++        const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
++        event.accepted = true
++        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
++            root.context.tryUnlock()
++        } else if (event.key === Qt.Key_A && ctrl) {
++            root.context.selectAll()
++        } else if (event.key === Qt.Key_Delete) {
++            if (root.context.allSelected)
++                root.context.backspace()
++        } else if (event.key === Qt.Key_Escape || (event.key === Qt.Key_U && ctrl)
++                   || (event.key === Qt.Key_Backspace && ctrl)) {
++            root.context.clearText()
++        } else if (event.key === Qt.Key_Backspace) {
++            root.context.backspace()
++        } else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
++            // Control combinations arrive with a control character as their text (< 32).
++            root.context.typeText(event.text)
++        } else {
++            event.accepted = false
++        }
++    }
++
++    Component.onCompleted: root.forceActiveFocus()
++
++    // Anywhere you click puts the keyboard back on this monitor.
++    MouseArea {
++        anchors.fill: parent
++        onPressed: root.forceActiveFocus()
++    }
++
++    Connections {
++        target: root.context
++        function onFocusRequested() {
++            root.forceActiveFocus()
++        }
++        function onResumed() {
++            // Re-read wall time now; a minute timer can retain its pre-sleep delay.
++            clock.enabled = false
++            clock.enabled = true
++        }
++        function onFailureCountChanged() {
++            shakeAnim.restart()
++            root.dropAtDots(1.6)
++        }
++        function onUnlockInProgressChanged() {
++            if (root.context.unlockInProgress)
++                root.dropAtDots(1.8)
++        }
++        function onFailureTextChanged() {
++            if (root.failed)
++                root.lastFailure = root.context.failureText
++        }
++    }
++
++    SystemClock {
++        id: clock
++        precision: SystemClock.Minutes
++    }
++
++    BatterySource {
++        id: battery
++    }
++
++    MediaSource {
++        id: media
++    }
++
++    // Everything the water bends.
++    Item {
++        id: scene
++        anchors.fill: parent
++
++        // ===== background =====
++        Rectangle {
++            anchors.fill: parent
++            gradient: Gradient {
++                GradientStop { position: 0.0; color: LockPalette.fallbackTop }
++                GradientStop { position: 1.0; color: LockPalette.fallbackBottom }
++            }
++        }
++
++        Image {
++            id: wallpaper
++            anchors.fill: parent
++            visible: !root.blurWallpaper
++            asynchronous: true
++            fillMode: Image.PreserveAspectCrop
++            sourceSize: Qt.size(Math.max(1, root.width), Math.max(1, root.height))
++            source: root.wallpaperFile !== "" ? ("file://" + root.wallpaperFile) : ""
++        }
++
++        MultiEffect {
++            anchors.fill: parent
++            source: wallpaper
++            visible: root.blurWallpaper && wallpaper.status === Image.Ready
++            blurEnabled: true
++            blur: 1.0
++            blurMax: 40
++        }
++
++        // Dark behind the clock and the dots, clear in the middle where the picture is.
++        Rectangle {
++            anchors.fill: parent
++            gradient: Gradient {
++                GradientStop { position: 0.0; color: LockPalette.alpha(LockPalette.scrimBase, 0.72) }
++                GradientStop { position: 0.28; color: LockPalette.alpha(LockPalette.scrimBase, 0.48) }
++                GradientStop { position: 0.48; color: LockPalette.scrimClear }
++                GradientStop { position: 0.62; color: LockPalette.scrimClear }
++                GradientStop { position: 1.0; color: LockPalette.alpha(LockPalette.scrimBase, 0.72) }
++            }
++        }
++
++        // ===== the time =====
++        Column {
++            anchors.horizontalCenter: parent.horizontalCenter
++            y: Math.round(root.height * 0.085)
++            spacing: -root.px(14)
++
++            layer.enabled: true
++            layer.effect: MultiEffect {
++                shadowEnabled: true
++                shadowColor: LockPalette.scrimBase
++                shadowOpacity: 0.7
++                shadowBlur: 0.8
++                shadowVerticalOffset: root.px(3)
++            }
++
++            Label {
++                anchors.horizontalCenter: parent.horizontalCenter
++                text: Qt.formatDate(clock.date, "dddd, MMMM d")
++                font.pixelSize: root.px(34)
++            }
++
++            Label {
++                anchors.horizontalCenter: parent.horizontalCenter
++                text: root.use24h ? Qt.formatTime(clock.date, "HH:mm")
++                                  : Qt.formatTime(clock.date, "h:mm AP").split(" ")[0]
++                font.pixelSize: root.px(196)
++                font.letterSpacing: -root.px(3)
++            }
++        }
++    }
++
++    LockRipples {
++        id: ripples
++        anchors.fill: parent
++        scene: scene
++    }
++
++    // ===== the password =====
++    // Only the dots, straight on the picture, and only while something is typed. They stay
++    // after the water has gone still: that is how you know a half-typed password is there.
++    Row {
++        id: dots
++        anchors.horizontalCenter: parent.horizontalCenter
++        y: Math.round(root.height * 0.86)
++        height: root.px(16)
++        spacing: root.px(12)
++        transform: Translate { id: shift }
++
++        layer.enabled: root.hasText
++        layer.effect: MultiEffect {
++            shadowEnabled: true
++            shadowColor: LockPalette.scrimBase
++            shadowOpacity: 0.9
++            shadowBlur: 0.6
++            shadowVerticalOffset: root.px(2)
++        }
++
++        SequentialAnimation {
++            id: shakeAnim
++            NumberAnimation { target: shift; property: "x"; to: -root.px(12); duration: 55 }
++            NumberAnimation { target: shift; property: "x"; to: root.px(9); duration: 70 }
++            NumberAnimation { target: shift; property: "x"; to: -root.px(5); duration: 70 }
++            NumberAnimation { target: shift; property: "x"; to: 0; duration: 60 }
++        }
++
++        // The dots ride the water: pushed under a little, then they come back up.
++        SequentialAnimation {
++            id: bob
++            NumberAnimation { target: shift; property: "y"; to: root.px(5); duration: 90; easing.type: Easing.OutQuad }
++            NumberAnimation { target: shift; property: "y"; to: 0; duration: 900; easing.type: Easing.OutElastic; easing.period: 0.5 }
++        }
++
++        // Breathing while the password is being checked.
++        SequentialAnimation {
++            running: root.context.unlockInProgress
++            loops: Animation.Infinite
++            onStopped: dots.opacity = 1
++            NumberAnimation { target: dots; property: "opacity"; to: 0.35; duration: 350; easing.type: Easing.InOutSine }
++            NumberAnimation { target: dots; property: "opacity"; to: 1; duration: 350; easing.type: Easing.InOutSine }
++        }
++
++        Repeater {
++            model: Math.min(root.textLength, root.maxDots)
++
++            delegate: Rectangle {
++                width: root.px(16)
++                height: width
++                radius: width / 2
++                // Ctrl+A: the whole password is selected.
++                color: root.context.allSelected ? root.accent : "white"
++
++                NumberAnimation on scale {
++                    from: 0.3
++                    to: 1
++                    duration: 120
++                    easing.type: Easing.OutQuad
++                }
++            }
++        }
++    }
++
++    // Why the last try failed, or what the fingerprint reader says; nothing otherwise.
++    Capsule {
++        anchors.horizontalCenter: parent.horizontalCenter
++        anchors.verticalCenter: dots.verticalCenter
++        opacity: root.failed || root.fprintSpeaks ? 1 : 0
++        transform: Translate { x: shift.x }
++
++        Behavior on opacity {
++            NumberAnimation { duration: 160 }
++        }
++
++        Label {
++            anchors.verticalCenter: parent.verticalCenter
++            width: Math.min(implicitWidth, root.px(640))
++            elide: Text.ElideRight
++            text: root.fprintSpeaks ? root.context.fprintMessage : root.lastFailure
++            color: root.fprintSpeaks && !root.context.fprintMessageIsError ? "white" : root.errorColor
++        }
++    }
++
++    // ===== the corners =====
++    Capsule {
++        visible: media.present
++        x: root.px(48)
++        y: root.height - height - root.px(44)
++
++        MaterialIcon {
++            anchors.verticalCenter: parent.verticalCenter
++            name: media.playing ? "music_note" : "pause"
++            size: root.px(26)
++            color: root.accent
++        }
++        Label {
++            anchors.verticalCenter: parent.verticalCenter
++            width: Math.min(implicitWidth, root.px(400))
++            elide: Text.ElideRight
++            text: media.artist !== "" ? media.title + " · " + media.artist : media.title
++        }
++    }
++
++    LockLayoutTag {
++        id: layoutTag
++        overlay: root
++        x: (batteryPlate.visible ? batteryPlate.x - root.px(12) : root.width - root.px(48)) - width
++        anchors.verticalCenter: batteryPlate.verticalCenter
++        fillColor: LockPalette.cap
++        textColor: "white"
++        accentColor: root.accent
++        shadowDy: 0
++        fontPixelSize: root.px(20)
++        tagHeight: batteryPlate.height
++        sidePadding: root.px(36)
++        onActivated: root.forceActiveFocus()
++    }
++
++    Capsule {
++        id: batteryPlate
++        visible: battery.available
++        x: root.width - width - root.px(48)
++        y: root.height - height - root.px(44)
++
++        MaterialIcon {
++            anchors.verticalCenter: parent.verticalCenter
++            name: battery.isCharging ? "battery_android_frame_bolt"
++                : "battery_android_frame_" + Math.max(1, Math.min(6, Math.ceil(battery.percentage / (100 / 6))))
++            size: root.px(28)
++            color: battery.isLow ? root.errorColor : "white"
++        }
++        Label {
++            anchors.verticalCenter: parent.verticalCenter
++            text: battery.percentage + "%"
++        }
++    }
++}
+diff --git a/sekaipop/modules/sekai/lock/LockHost.qml b/sekaipop/modules/sekai/lock/LockHost.qml
+index cc3c83c..6fa54cd 100644
+--- a/sekaipop/modules/sekai/lock/LockHost.qml
++++ b/sekaipop/modules/sekai/lock/LockHost.qml
+@@ -2,9 +2,10 @@ import QtQuick
+ import qs.services
+ 
+ // Which look a monitor's lockscreen wears: the Project Sekai gacha screen
+-// (LockSurface.qml, the default) or the Calendar poster (LockCalendar.qml). Picked in
++// (LockSurface.qml, the default), the Calendar poster (LockCalendar.qml) or the Calm one
++// (LockCalm.qml: the wallpaper and the time, no password field). Picked in
+ // Settings -> General -> Launcher & lock -> Lockscreen style, or
+-//   qs -c sekaipop ipc call options set lock.style calendar     (gacha | calendar)
++//   qs -c sekaipop ipc call options set lock.style calendar     (gacha | calendar | calm)
+ //
+ // Lockscreen.qml (the real lock surface) and LockRing.qml (its copy that plays the
+ // transition) both use this, so they always show the same look. Only the chosen look
+@@ -28,6 +29,7 @@ Item {
+     property bool live: true
+ 
+     readonly property bool calendar: SettingsService.get("lock.style") === "calendar"
++    readonly property bool calm: SettingsService.get("lock.style") === "calm"
+ 
+     // The Calendar look's picture map (a tiny ImageMagick read, LockCropService) used to be
+     // asked for the moment the look was built, which was at shell start, long before any
+@@ -51,7 +53,7 @@ Item {
+         id: face
+         anchors.fill: parent
+         active: root.live
+-        sourceComponent: root.calendar ? calendarLook : gachaLook
++        sourceComponent: root.calendar ? calendarLook : (root.calm ? calmLook : gachaLook)
+     }
+ 
+     Component {
+@@ -64,6 +66,16 @@ Item {
+         }
+     }
+ 
++    Component {
++        id: calmLook
++
++        LockCalm {
++            context: root.context
++            uiScale: root.uiScale
++            screenName: root.screenName
++        }
++    }
++
+     Component {
+         id: calendarLook
+ 
+diff --git a/sekaipop/modules/sekai/lock/LockRipples.qml b/sekaipop/modules/sekai/lock/LockRipples.qml
+new file mode 100644
+index 0000000..058d20b
+--- /dev/null
++++ b/sekaipop/modules/sekai/lock/LockRipples.qml
+@@ -0,0 +1,85 @@
++import QtQuick
++import qs.modules.common
++
++// Turns `scene` into the surface of still water: drop() lets something fall on it and the
++// rings run out over the whole screen, bending the picture (shaders/lock_ripple.frag).
++//
++// Between drops nothing is drawn here and nothing runs: the scene itself is on screen, and
++// an idle lockscreen costs no GPU time.
++Item {
++    id: root
++
++    // What lies under the water. Same size as this item.
++    required property Item scene
++    property color glint: LockPalette.cGlint
++
++    readonly property int dropCount: 12     // the shader's drop0..drop11
++    readonly property int lifeMs: 4500      // by then a ring has faded out (FADE in the shader)
++
++    property var drops: Array(root.dropCount).fill(Qt.vector4d(0, 0, 0, 0))
++    property int nextDrop: 0
++    property real time: 0
++    property real lastX: 0.5
++
++    // x and y are fractions of the screen; 1 is the strength of a typed character.
++    function drop(x, y, strength) {
++        const now = root.drops.slice()
++        now[root.nextDrop] = Qt.vector4d(x, y, root.time, strength)
++        root.drops = now
++        root.nextDrop = (root.nextDrop + 1) % root.dropCount
++        calm.restart()
++    }
++
++    // Somewhere on the picture. Random, never taken from what was typed: somebody watching
++    // must not be able to read the password off the water.
++    // The size varies too: mostly middling drops, now and then a heavy one.
++    function dropAnywhere(strength) {
++        const weight = 0.5 + 1.5 * Math.pow(Math.random(), 1.8)
++        // At least a quarter of the screen from the last one, so quick typing covers it all.
++        root.lastX = (root.lastX + 0.25 + Math.random() * 0.5) % 1
++        root.drop(0.08 + root.lastX * 0.84, 0.15 + Math.random() * 0.6, strength * weight)
++    }
++
++    Timer {
++        id: calm
++        interval: root.lifeMs
++        onTriggered: {
++            root.drops = Array(root.dropCount).fill(Qt.vector4d(0, 0, 0, 0))
++            root.time = 0
++        }
++    }
++
++    FrameAnimation {
++        running: calm.running
++        onTriggered: root.time += frameTime
++    }
++
++    ShaderEffectSource {
++        id: water
++        sourceItem: calm.running ? root.scene : null
++        visible: false
++    }
++
++    ShaderEffect {
++        anchors.fill: parent
++        visible: calm.running
++        fragmentShader: Qt.resolvedUrl("../../../shaders/lock_ripple.frag.qsb")
++
++        property var source: water
++        property real aspect: height > 0 ? width / height : 1
++        property real time: root.time
++        property color glint: root.glint
++        property vector4d drop0: root.drops[0]
++        property vector4d drop1: root.drops[1]
++        property vector4d drop2: root.drops[2]
++        property vector4d drop3: root.drops[3]
++        property vector4d drop4: root.drops[4]
++        property vector4d drop5: root.drops[5]
++        property vector4d drop6: root.drops[6]
++        property vector4d drop7: root.drops[7]
++        property vector4d drop8: root.drops[8]
++        property vector4d drop9: root.drops[9]
++        property vector4d drop10: root.drops[10]
++        property vector4d drop11: root.drops[11]
++    }
++}
 diff --git a/sekaipop/modules/sekai/mediaControls/MediaKey.qml b/sekaipop/modules/sekai/mediaControls/MediaKey.qml
 index 82fac2f..9d67f1b 100644
 --- a/sekaipop/modules/sekai/mediaControls/MediaKey.qml
@@ -4192,6 +4842,39 @@ index e3a42ca..9d0de99 100644
                      Keys.onPressed: event => {
                          if (event.key === Qt.Key_PageUp) {
                              root.scrollBy(-root.cardStep * 3)
+diff --git a/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml b/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml
+index cbc35d9..c00f1f2 100644
+--- a/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml
++++ b/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml
+@@ -8,7 +8,7 @@ import qs.modules.sekai.phone
+ // continuous track, the first (short) stretch of it is gamma and the rest
+ // is brightness, with a tick where one hands over to the other:
+ //
+-//   (o) 100%  | (*) 72%        (icon + value; the words are gone: they did not fit)
++//   (o) Extra dim off  | (*) Brightness 72%
+ //   ==================|=================================
+ //
+ // Same look as VolumeSlider's `simple` mode (plain icon + label + value
+@@ -78,7 +78,9 @@ Item {
+             anchors.left: gammaGlyph.right
+             anchors.leftMargin: 8
+             y: (32 - height) / 2
+-            text: Math.round(root.shownGamma) + "%"
++            // Gamma 100% = unchanged, lower = darker than the screen's own minimum. Said as
++            // what it does, because "gamma 100%" tells most people nothing.
++            text: root.shownGamma > 99.5 ? "Extra dim off" : "Extra dim " + Math.round(100 - root.shownGamma) + "%"
+             color: root.ink
+             font.family: mt.fontFamily
+             font.pixelSize: 17
+@@ -106,7 +108,7 @@ Item {
+             anchors.left: brightGlyph.right
+             anchors.leftMargin: 8
+             y: (32 - height) / 2
+-            text: Math.round(root.shownBrightness) + "%"
++            text: "Brightness " + Math.round(root.shownBrightness) + "%"
+             color: root.ink
+             font.family: mt.fontFamily
+             font.pixelSize: 17
 diff --git a/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml b/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml
 index 612ba59..e51b580 100644
 --- a/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml
@@ -5151,6 +5834,143 @@ index 612ba59..e51b580 100644
 +        }
      }
  }
+diff --git a/sekaipop/modules/sekai/quickPanel/NotificationCard.qml b/sekaipop/modules/sekai/quickPanel/NotificationCard.qml
+index c96bc1f..e127d16 100644
+--- a/sekaipop/modules/sekai/quickPanel/NotificationCard.qml
++++ b/sekaipop/modules/sekai/quickPanel/NotificationCard.qml
+@@ -65,8 +65,20 @@ Item {
+         clearOutAnim.restart()
+     }
+ 
++    // The phone is drawn at about 0.63 of its design size on a laptop screen, so 15 here
++    // came out as 9 or 10 pixels. These are the sizes that read there.
++    readonly property int smallText: 18
++    readonly property int titleText: 22
++    readonly property int bodyText: 20
++
++    // How many lines the title and the text may take: a glance in the short list, the whole
++    // message once the sheet is up (QuickPanelFace.notificationsRaised).
++    property bool roomy: false
++    readonly property int titleLines: roomy ? 3 : 1
++    readonly property int bodyLines: roomy ? 12 : 2
++
+     width: cardWidth
+-    height: 95.06
++    height: Math.max(92, words.y + words.implicitHeight + 14)
+ 
+     readonly property bool pressed: cardArea.pressed && !cardArea.drag.active
+ 
+@@ -208,7 +220,7 @@ Item {
+         // App name, and — for a group — how many are inside it.
+         Row {
+             x: 76
+-            y: 8
++            y: 10
+             spacing: 8
+ 
+             Text {
+@@ -218,15 +230,15 @@ Item {
+                 text: card.app
+                 color: mt.pInkSub
+                 font.family: mt.fontFamily
+-                font.pixelSize: 14
++                font.pixelSize: card.smallText
+                 font.weight: Font.Medium
+             }
+ 
+             Rectangle {
+                 visible: card.group
+-                height: 18
+-                width: Math.max(18, countText.implicitWidth + 12)
+-                radius: 9
++                height: 22
++                width: Math.max(22, countText.implicitWidth + 12)
++                radius: 11
+                 color: mt.pLine
+                 antialiasing: true
+                 anchors.verticalCenter: appText.verticalCenter
+@@ -237,7 +249,7 @@ Item {
+                     text: card.groupCount > 9 ? "9+" : card.groupCount
+                     color: "white"
+                     font.family: mt.fontFamily
+-                    font.pixelSize: 12
++                    font.pixelSize: 15
+                     font.weight: Font.ExtraBold
+                 }
+             }
+@@ -245,42 +257,47 @@ Item {
+ 
+         Text {
+             x: parent.width - 24 - width
+-            y: 9
++            y: 10
+             width: 70
+             horizontalAlignment: Text.AlignRight
+             text: card.agoText
+             color: mt.pInkSub
+             font.family: mt.fontFamily
+-            font.pixelSize: 14
++            font.pixelSize: card.smallText
+             font.weight: Font.Medium
+         }
+ 
+-        Text {
++        Column {
++            id: words
+             x: 76
+-            y: 26
++            y: 33
+             width: card.cardWidth - 100 - (card.group ? 36 : 0)
+-            elide: Text.ElideRight
+-            text: card.title
+-            color: mt.pInk
+-            font.family: mt.fontFamily
+-            font.pixelSize: 20
+-            font.weight: Font.ExtraBold
+-            font.styleName: mt.fontStyleBold
+-        }
++            spacing: 1
+ 
+-        Text {
+-            x: 76
+-            y: 51
+-            width: card.cardWidth - 100 - (card.group ? 36 : 0)
+-            visible: card.body !== ""
+-            text: card.body
+-            wrapMode: Text.Wrap
+-            maximumLineCount: 2
+-            elide: Text.ElideRight
+-            lineHeight: 0.92
+-            color: mt.pInk
+-            font.family: mt.fontFamily
+-            font.pixelSize: 15
++            Text {
++                width: parent.width
++                wrapMode: Text.Wrap
++                maximumLineCount: card.titleLines
++                elide: Text.ElideRight
++                text: card.title
++                color: mt.pInk
++                font.family: mt.fontFamily
++                font.pixelSize: card.titleText
++                font.weight: Font.ExtraBold
++                font.styleName: mt.fontStyleBold
++            }
++
++            Text {
++                width: parent.width
++                visible: card.body !== ""
++                text: card.body
++                wrapMode: Text.Wrap
++                maximumLineCount: card.bodyLines
++                elide: Text.ElideRight
++                color: mt.pInk
++                font.family: mt.fontFamily
++                font.pixelSize: card.bodyText
++            }
+         }
+ 
+         // The dropdown chevron (groups only). Turns over when it's open.
 diff --git a/sekaipop/modules/sekai/quickPanel/QuickPanel.qml b/sekaipop/modules/sekai/quickPanel/QuickPanel.qml
 index 50482ac..cbd5393 100644
 --- a/sekaipop/modules/sekai/quickPanel/QuickPanel.qml
@@ -5217,10 +6037,22 @@ index 50482ac..cbd5393 100644
                          onBluetoothAdvancedRequested: {
                              root.source.openBluetoothSettings()
 diff --git a/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml b/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
-index 41502ad..bd1d425 100644
+index 41502ad..ae38c89 100644
 --- a/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
 +++ b/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
-@@ -146,7 +146,9 @@ Item {
+@@ -26,8 +26,9 @@ import qs.modules.sekai.phone
+ // The list under the "Notifications" tag shows what it's given in
+ // `notifications` (see NotificationSource.qml): swipe one left or right
+ // (or tap it) to dismiss it,
+-// hover the tag and tap it to clear them all. With nothing to show it's
+-// the grey empty template from Figma.
++// "Clear all" beside the tag clears them. Scrolling the list, or a tap on
++// the tag, pulls it up over the buttons (notificationsRaised). With nothing
++// to show it's the grey empty template from Figma.
+ //
+ // The heads-up card: when a notification arrives, QuickPanel.qml hands it
+ // in through `alertEntry` / `alertShown` and it drops in at the top of the
+@@ -146,7 +147,9 @@ Item {
      property bool networkDialogOpen: false
      property bool bluetoothDialogOpen: false
      property bool keepAwakeDialogOpen: false
@@ -5231,7 +6063,7 @@ index 41502ad..bd1d425 100644
      property bool wifiScanning: false
      property bool wifiManualScanning: false
      property string wifiConnectingSsid: ""
-@@ -159,8 +161,9 @@ Item {
+@@ -159,8 +162,9 @@ Item {
  
      signal wifiScanRequested()
      signal wifiAdvancedRequested()
@@ -5243,7 +6075,7 @@ index 41502ad..bd1d425 100644
      signal bluetoothScanRequested()
      signal bluetoothAdvancedRequested()
      signal bluetoothConnectRequested(string address)
-@@ -349,7 +352,7 @@ Item {
+@@ -349,7 +353,7 @@ Item {
      property var wallpaperFraming: null
      readonly property bool wallOn: face.wallpaperPath !== ""
      // How much of a card's own fill is kept over the wallpaper (1 = none of it shows).
@@ -5252,16 +6084,62 @@ index 41502ad..bd1d425 100644
  
      LauncherLcd {
          id: wallLayer
-@@ -1048,7 +1051,7 @@ Item {
+@@ -449,13 +453,32 @@ Item {
+     readonly property color bannerInkRight: bannerHasImage
+         ? (bannerDarkRight ? "#ffffff" : mt.colBorder) : mt.pInk
+ 
++    // ===== room for the notifications =====
++    // Without a banner picture the banner is only a strip behind the clock, and everything
++    // under it moves up: an empty box is not worth a fifth of the phone.
++    readonly property real headerShift: bannerHasImage ? 0 : -92
++
++    // The notifications as a sheet: scrolling them (or a click on their tag) pulls it up
++    // over the buttons to just under the clock, scrolling back past the top lets it down.
++    // The phone itself stays the size it is.
++    property bool notificationsRaised: false
++    property real raiseP: notificationsRaised ? 1 : 0
++    Behavior on raiseP {
++        NumberAnimation {
++            duration: 260
++            easing.type: Easing.OutCubic
++        }
++    }
++    onRaisePChanged: PanelActivity.touch()
++    onEditingChanged: if (editing) notificationsRaised = false
++
+     // ===== banner =====
+     Item {
+         id: banner
+         x: 26
+         y: 26
+         width: 602
+-        height: 240
++        height: 240 + face.headerShift
+ 
+         // Empty look
+         Rectangle {
+@@ -834,7 +857,7 @@ Item {
+     Item {
+         id: avatar
+         x: 67
+-        y: 208
++        y: 208 + face.headerShift
+         width: 120
+         height: 120
+ 
+@@ -1048,9 +1071,9 @@ Item {
          }
      }
  
 -    Text {
 +    OutlinedText {
          x: 67
-         y: 331
+-        y: 331
++        y: 331 + face.headerShift
          // (The header buttons start at x 329 beside it (there is no Power button
-@@ -1058,8 +1061,7 @@ Item {
+         // in the header any more: it is the phone's own side button), so this stops
+         // at 321; a long name is cut with "...".)
+@@ -1058,8 +1081,7 @@ Item {
          elide: Text.ElideRight
          text: face.userName + "@" + face.hostName
          color: face.wallOn ? "#ffffff" : mt.pInk
@@ -5271,7 +6149,72 @@ index 41502ad..bd1d425 100644
          font.family: mt.fontFamily
          font.pixelSize: 20
      }
-@@ -1231,8 +1233,8 @@ Item {
+@@ -1093,9 +1115,11 @@ Item {
+         flatShadow: mt.quickFlat
+         kind: "square"
+         x: face.headerX
+-        y: 276
++        y: 276 + face.headerShift
+         hoverLights: true
+         icon: "settings"
++        tip: "Settings"
++        z: hovered ? 10 : 0
+         onClicked: face.settingsRequested()
+     }
+ 
+@@ -1103,9 +1127,11 @@ Item {
+         flatShadow: mt.quickFlat
+         kind: "square"
+         x: face.headerX + face.headerPitch
+-        y: 276
++        y: 276 + face.headerShift
+         hoverLights: true
+         icon: "refresh"
++        tip: "Reload the desktop"
++        z: hovered ? 10 : 0
+         onClicked: face.refreshRequested()
+     }
+ 
+@@ -1113,16 +1139,18 @@ Item {
+         flatShadow: mt.quickFlat
+         kind: "square"
+         x: face.headerX + face.headerPitch * 2
+-        y: 276
++        y: 276 + face.headerShift
+         hoverLights: true
+         on: face.editing
+         icon: "stylus"
++        tip: "Edit buttons"
++        z: hovered ? 10 : 0
+         onClicked: face.editToggled()
+     }
+ 
+     // ===== toggles =====
+     // ===== button grid =====
+-    readonly property var tileLayout: QT.pack(face.tiles, face.tileColumns, mt.quickFlat)
++    readonly property var tileLayout: QT.pack(face.tiles, face.tileColumns)
+     property real tileExtra: tileLayout.height - QT.baseGridHeight
+     Behavior on tileExtra {
+         NumberAnimation {
+@@ -1170,7 +1198,7 @@ Item {
+         let bestD = 1e12
+         for (let i = 0; i < slots.length; i++) {
+             const cx = 67 + slots[i].x + slots[i].w / 2
+-            const cy = 373 + slots[i].y + slots[i].rowH / 2
++            const cy = 373 + face.headerShift + slots[i].y + slots[i].rowH / 2
+             const d = (px - cx) * (px - cx) + (py - cy) * (py - cy)
+             if (d < bestD) {
+                 bestD = d
+@@ -1189,7 +1217,7 @@ Item {
+         case "keepAwake": return "Keep Awake"
+         case "microphone": return "Microphone"
+         case "speaker": return "Speaker"
+-        case "notifications": return "Alerts"
++        case "notifications": return "Notifications"
+         case "nightLight": return "Night Light"
+         case "gameMode": return "Game Mode"
+         case "darkMode": return "Dark Mode"
+@@ -1231,8 +1259,8 @@ Item {
          case "network": return face.networkDetail
          case "bluetooth": return face.bluetoothDetail
          case "keepAwake": return face.keepAwakeOn ? "ON" : "OFF"
@@ -5282,22 +6225,54 @@ index 41502ad..bd1d425 100644
          case "notifications": return face.notificationsOn ? "ON" : "Muted"
          case "nightLight": return face.nightLightOn ? face.nightLightTemperature + "K"
                                                      : (face.nightLightAuto ? "AUTO" : "OFF")
-@@ -1424,12 +1426,8 @@ Item {
+@@ -1324,6 +1352,11 @@ Item {
+         face.audioDialogKind = ""
+     }
+ 
++    function tileHasMore(id) {
++        return id === "bluetooth" || id === "nightLight" || id === "microphone" || id === "speaker"
++            || id === "keepAwake" || (id === "network" && face.networkKind !== "ethernet")
++    }
++
+     function tileRightClicked(id) {
+         if (id === "network" && face.networkKind !== "ethernet") {
+             face.closeDialogs()
+@@ -1345,7 +1378,7 @@ Item {
+ 
+     Rectangle {
+         x: 40
+-        y: 362
++        y: 362 + face.headerShift
+         width: 575
+         height: 275 + face.tileExtra
+         radius: 40
+@@ -1413,7 +1446,7 @@ Item {
+                 property: "slotY"
+                 // The row's top, plus how far down in the row this button
+                 // sits (centred against a taller neighbour, or level with it in 2D — see QT.pack).
+-                value: 373 + (tile.slot ? tile.slot.y + tile.slot.oy : 0)
++                value: 373 + face.headerShift + (tile.slot ? tile.slot.y + tile.slot.oy : 0)
+                 when: tile.placed && tile.slot !== undefined
+             }
+ 
+@@ -1423,13 +1456,9 @@ Item {
+ 
              x: dragging ? dragX : slotX
              y: dragging ? dragY : slotY
-             z: dragging ? 20 : 0
+-            z: dragging ? 20 : 0
 -            // Microphone / Speaker at the big and long sizes are the volume
 -            // slider; at the small size (and every other button) it's a
 -            // QuickToggle.
 -            readonly property bool sliderMode: QT.isSlider(modelData) && big
 -            width: sliderMode ? slider.implicitWidth + 5 : toggle.implicitWidth
 -            height: sliderMode ? slider.implicitHeight : toggle.implicitHeight
++            z: dragging ? 20 : (toggle.hovered ? 10 : 0)
 +            width: toggle.implicitWidth
 +            height: toggle.implicitHeight
  
              opacity: placed ? 1 : 0
              visible: opacity > 0.01
-@@ -1459,32 +1457,9 @@ Item {
+@@ -1459,32 +1488,9 @@ Item {
                  }
              }
  
@@ -5330,10 +6305,19 @@ index 41502ad..bd1d425 100644
                  // Wide (icon + name + status, e.g. the Wi-Fi network or the
                  // connected Bluetooth device) for the 2- and 3-column sizes,
                  // and also for a small button whose row got stretched in
-@@ -1503,6 +1478,21 @@ Item {
+@@ -1497,12 +1503,30 @@ Item {
+                 // doesn't flip Wi-Fi off.
+                 enabled: !face.editing
+                 on: face.tileOn(tile.modelData)
++                hoverGlow: true
+                 label: face.tileName(tile.modelData)
+                 subtitle: face.tileSubtitle(tile.modelData)
++                tip: toggle.kind === "round" ? face.tileName(tile.modelData) + " · " + face.tileSubtitle(tile.modelData) : ""
+                 icon: face.tileIcon(tile.modelData)
                  iconFilled: face.tileFilled(tile.modelData)
                  onClicked: face.tileClicked(tile.modelData)
                  onRightClicked: face.tileRightClicked(tile.modelData)
++                hasMore: !face.editing && face.tileHasMore(tile.modelData)
 +                wheelEnabled: QT.isSlider(tile.modelData)
 +                onScrolled: dir => {
 +                    const isMic = tile.modelData === "microphone"
@@ -5352,7 +6336,209 @@ index 41502ad..bd1d425 100644
              }
  
              // Edit mode: press and drag to move. A press that never moves
-@@ -2462,11 +2452,15 @@ Item {
+@@ -1619,7 +1643,7 @@ Item {
+         readonly property var dropSlot: shown ? face.tileLayout.slots[face.dropIndex] : null
+         visible: shown
+         x: 67 + (dropSlot ? dropSlot.x : 0) - 5
+-        y: 373 + (dropSlot ? dropSlot.y : 0) - 4
++        y: 373 + face.headerShift + (dropSlot ? dropSlot.y : 0) - 4
+         width: (dropSlot ? dropSlot.w : 0) + 10
+         height: (dropSlot ? dropSlot.rowH : 75) + 8
+         radius: 44
+@@ -1637,7 +1661,7 @@ Item {
+     // dialog for either.
+     GammaBrightnessSlider {
+         x: 67
+-        y: 570 + face.tileExtra
++        y: 570 + face.headerShift + face.tileExtra
+         sliderWidth: 514
+         gamma: face.gamma
+         brightness: face.brightness
+@@ -1656,6 +1680,8 @@ Item {
+     onVisibleChanged: {
+         if (visible)
+             nowMs = Date.now()
++        else
++            notificationsRaised = false
+     }
+ 
+     // The list shows this ListModel, kept in step with `notifications`
+@@ -1824,9 +1850,9 @@ Item {
+     // bottom corners (radius 74).
+     Rectangle {
+         x: 40 + (mt.quickFlat ? 0 : 5)
+-        y: 655 + 4 + face.tileExtra
++        y: notificationsCard.y + 4
+         width: 575
+-        height: 515 - face.tileExtra
++        height: notificationsCard.height
+         radius: 41
+         color: mt.pLineShadow
+         antialiasing: true
+@@ -1840,16 +1866,25 @@ Item {
+         // Rides down with the toggle card above it as button rows are
+         // added; it keeps its bottom edge where it always was, so it
+         // gets shorter by the same amount (the 18px gap holds).
+-        y: 655 + face.tileExtra
++        readonly property real restY: 655 + face.headerShift + face.tileExtra
++        y: restY + (128 - restY) * face.raiseP
+         width: 575
+-        height: 515 - face.tileExtra
++        height: 1170 - y
+         radius: 41
+-        color: face.wallOn ? Qt.alpha(mt.pSurface, face.cardAlpha) : mt.pSurface
++        // Solid while it covers the buttons: they must not show through the text.
++        color: face.wallOn ? Qt.alpha(mt.pSurface, face.cardAlpha + (1 - face.cardAlpha) * Math.min(1, face.raiseP * 4)) : mt.pSurface
+         border.width: 3
+         border.color: mt.pLine
+         clip: true
+ 
+         readonly property bool empty: face.notifications.length === 0
++        onEmptyChanged: if (empty) face.notificationsRaised = false
++
++        // The buttons under the raised sheet must not take its clicks.
++        MouseArea {
++            anchors.fill: parent
++            enabled: face.raiseP > 0
++        }
+ 
+         // Nothing waiting: a quiet line in the card (emptyNote, below the list)
+         // instead of a blank card (issue #41).
+@@ -1942,7 +1977,15 @@ Item {
+ 
+         // The real list. Text only: which app, when, a bold title, and a
+         // line or two underneath.
+-        WheelScroll { scroller: list }
++        WheelScroll {
++            scroller: list
++            onWheeled: delta => {
++                if (delta < 0 && !notificationsCard.empty)
++                    face.notificationsRaised = true
++                else if (delta > 0 && list.contentY <= list.originY + 1)
++                    face.notificationsRaised = false
++            }
++        }
+         ListView {
+             id: list
+             // Deliberately always visible (not tied to `empty`): hiding
+@@ -1963,7 +2006,7 @@ Item {
+             // under the edge with no empty band across the list. The room
+             // the last card needs to come up clear of the edge is scroll
+             // margin (bottomMargin below), not a shorter list.
+-            height: Math.max(95.06, Math.min(notificationsCard.height - 28 - 3,
++            height: Math.max(92, Math.min(notificationsCard.height - 28 - 3,
+                                              face.visibleBottomLeft + face.visibleExtra
+                                              - (notificationsCard.y + list.y)))
+             // The extra height under the monitor edge (visibleExtra) is
+@@ -2035,7 +2078,7 @@ Item {
+ 
+                 readonly property bool group: groupCount > 1
+                 readonly property bool open: group && face.expandedGroups[gid] === true
+-                readonly property real headerH: 95.06
++                readonly property real headerH: head.height
+ 
+                 width: 526
+                 // Collapsed: the card (plus a sliver of the stack behind it
+@@ -2100,6 +2143,7 @@ Item {
+                     agoText: face.ago(row.time)
+                     groupCount: row.groupCount
+                     expanded: row.open
++                    roomy: face.notificationsRaised
+                     blocked: notificationsCard.clearing
+                     clearIndex: row.index
+ 
+@@ -2145,6 +2189,7 @@ Item {
+                             icon: modelData.icon
+                             agoText: face.ago(modelData.time)
+                             cardWidth: 512
++                            roomy: face.notificationsRaised
+                             blocked: notificationsCard.clearing
+                             onDismissed: face.notificationDismissed(modelData.key)
+                             onActivated: face.notificationActivated(modelData.key)
+@@ -2402,55 +2447,36 @@ Item {
+         }
+     }
+ 
+-    // The "Notifications" tag sitting on the card's top edge. With
+-    // something in the list, hovering it turns it into "Clear all".
+-    // Shifted up the same 41px as the card itself, above, so it still
+-    // sits right on its top edge.
+-    Rectangle {
+-        id: tag
+-
+-        x: 212
+-        y: 639 + face.tileExtra
+-        width: 229
+-        height: 31
+-        radius: 27
+-        color: tagArea.containsMouse && !notificationsCard.empty && !notificationsCard.clearing ? mt.accentMint : mt.pSurface
+-        border.width: 3
+-        border.color: mt.pLine
+-
+-        Behavior on color {
+-            ColorAnimation {
+-                duration: 120
+-            }
+-        }
+-
+-        Text {
+-            anchors.centerIn: parent
+-            text: face.editing ? "Add buttons"
+-                : (tagArea.containsMouse && !notificationsCard.empty && !notificationsCard.clearing ? "Clear all" : "Notifications")
+-            color: mt.pInk
+-            font.family: mt.fontFamily
+-            font.pixelSize: 20
+-            font.weight: Font.ExtraBold
+-            font.styleName: mt.fontStyleBold
++    // The tag sitting on the card's top edge: a click pulls the sheet up or lets it down.
++    // "Clear all" is a button of its own beside it; it used to be this same tag, which
++    // turned from a title into a delete button under the pointer.
++    SheetTag {
++        y: notificationsCard.y - 22
++        x: 62
++        text: face.editing ? "Add buttons" : "Notifications"
++        glyph: face.notificationsRaised ? "down" : "up"
++        active: !face.editing && !notificationsCard.empty && !notificationsCard.clearing
++        onClicked: {
++            face.notificationsRaised = !face.notificationsRaised
++            if (!face.notificationsRaised)
++                list.positionViewAtBeginning()
+         }
++    }
+ 
+-        MouseArea {
+-            id: tagArea
+-            anchors.fill: parent
+-            hoverEnabled: true
+-            enabled: !face.editing && !notificationsCard.empty && !notificationsCard.clearing
+-            cursorShape: notificationsCard.empty ? Qt.ArrowCursor : Qt.PointingHandCursor
+-            onClicked: {
+-                // Cards slide themselves out first; clearAllTimer (see
+-                // notificationsCard) does the real clear and closes the
+-                // panel once they've actually finished.
+-                notificationsCard.clearing = true
+-                notificationsCard.clearAllTriggered()
+-                clearAllTimer.restart()
+-            }
++    SheetTag {
++        y: notificationsCard.y - 22
++        x: 593 - width
++        visible: !face.editing && !notificationsCard.empty
++        text: "Clear all"
++        active: !notificationsCard.clearing
++        onClicked: {
++            // Cards slide themselves out first; clearAllTimer (see
++            // notificationsCard) does the real clear and closes the
++            // panel once they've actually finished.
++            notificationsCard.clearing = true
++            notificationsCard.clearAllTriggered()
++            clearAllTimer.restart()
+         }
+-        antialiasing: true
+     }
+ 
+     // ===== Wi-Fi / Bluetooth dialogs =====
+@@ -2462,11 +2488,15 @@ Item {
          manualScanning: face.wifiManualScanning
          connectingSsid: face.wifiConnectingSsid
          errorText: face.wifiConnectError
@@ -5370,7 +6556,7 @@ index 41502ad..bd1d425 100644
      }
  
      BluetoothDialog {
-@@ -2500,11 +2494,25 @@ Item {
+@@ -2500,11 +2530,25 @@ Item {
          deviceCaption: face.audioDialogShownKind === "microphone" ? "Input" : "Output"
          devices: face.audioDialogShownKind === "microphone" ? face.microphoneDevices : face.speakerDevices
          streams: face.audioDialogShownKind === "microphone" ? face.microphoneStreams : face.speakerStreams
@@ -5397,19 +6583,38 @@ index 41502ad..bd1d425 100644
              if (face.audioDialogShownKind === "microphone")
                  face.microphoneDeviceSelected(id)
 diff --git a/sekaipop/modules/sekai/quickPanel/QuickToggle.qml b/sekaipop/modules/sekai/quickPanel/QuickToggle.qml
-index b038196..a9ccde7 100644
+index b038196..57deb1c 100644
 --- a/sekaipop/modules/sekai/quickPanel/QuickToggle.qml
 +++ b/sekaipop/modules/sekai/quickPanel/QuickToggle.qml
-@@ -84,6 +84,8 @@ Item {
+@@ -43,6 +43,9 @@ Item {
+     property real roundWidth: 74
+     property bool on: false
+     property bool hoverLights: false
++    // For a button with a real on/off state, where hoverLights would make it look switched on:
++    // hovering only tints it, brightens its edge and enlarges the icon.
++    property bool hoverGlow: false
+     property bool keyFocused: false
+     property string label: ""
+     property string subtitle: ""
+@@ -84,6 +87,17 @@ Item {
      // owner from Theme.quickFlat; everything outside the Quick Panel leaves it off.
      property bool flatShadow: false
  
 +    property bool wheelEnabled: false
 +
++    // A right-click opens more (a network list, a mixer ...): a wide button shows a chevron
++    // for it at its right end, and clicking that does the same as the right-click.
++    property bool hasMore: false
++    readonly property real moreWidth: hasMore && kind === "wide" ? 46 : 0
++
++    // What the button is, for one that shows only an icon: comes up over it when the pointer
++    // rests there. "" = none. The owner raises the button's z while `hovered`.
++    property string tip: ""
++
      signal clicked()
  
      // Right-click, for the two tiles that have more to show than a
-@@ -91,6 +93,7 @@ Item {
+@@ -91,6 +105,7 @@ Item {
      // Bluetooth -> paired devices — see NetworkDialog.qml /
      // BluetoothDialog.qml). Left unconnected everywhere else.
      signal rightClicked()
@@ -5417,17 +6622,212 @@ index b038196..a9ccde7 100644
  
      readonly property bool hovered: area.containsMouse
      readonly property bool lit: on || (hoverLights && (hovered || keyFocused))
-@@ -312,4 +315,10 @@ Item {
+@@ -110,6 +125,14 @@ Item {
+         }
+     }
+ 
++    property real glowP: hoverGlow && enabled && (hovered || moreArea.containsMouse || keyFocused) ? 1 : 0
++    Behavior on glowP {
++        NumberAnimation {
++            duration: 170
++            easing.type: Easing.OutCubic
++        }
++    }
++
+     // The raised cap: wide buttons are 200 either way; the round and
+     // square ones are 73 OFF and 74 ON in the Figma frames.
+     readonly property real capW: kind === "wide" ? wideWidth : roundWidth - 1 + litP
+@@ -220,7 +243,21 @@ Item {
+                 GradientStop { position: 0.0; color: mt.accentMint }
+                 GradientStop { position: 1.0; color: mt.accentCyan }
+             }
+-            opacity: root.litP
++            opacity: Math.max(root.litP, 0.22 * root.glowP)
++            antialiasing: true
++        }
++
++        Rectangle {
++            visible: root.glowP > 0
++            x: -cap.ringWidth
++            y: -cap.ringWidth
++            width: cap.capWidth
++            height: cap.capHeight
++            radius: Math.min(cap.cornerRadius, height / 2)
++            color: "transparent"
++            border.width: 3
++            border.color: mt.accentCyan
++            opacity: root.glowP
+             antialiasing: true
+         }
+ 
+@@ -243,12 +280,13 @@ Item {
+                 name: root.icon
+                 fill: root.iconFilled ? 1 : mt.iconFill
+                 color: root.inkNow
++                scale: 1 + 0.2 * root.glowP
+             }
+ 
+             Column {
+                 visible: root.kind === "wide"
+                 x: 62 - 8 * root.litP
+-                width: root.wideWidth - 73
++                width: root.wideWidth - 73 - Math.max(0, root.moreWidth - 14)
+                 anchors.verticalCenter: parent.verticalCenter
+ 
+                 Text {
+@@ -276,6 +314,16 @@ Item {
+                     lineHeightMode: Text.FixedHeight
+                 }
+             }
++
++            MaterialIcon {
++                visible: root.moreWidth > 0
++                name: "chevron_right"
++                size: 24
++                x: parent.width - 24 - 16 - 4 * root.litP
++                y: (parent.height - height) / 2
++                color: root.inkNow
++                opacity: moreArea.containsMouse ? 1 : 0.65
++            }
+         }
+     }
+ 
+@@ -312,4 +360,63 @@ Item {
              root.clicked()
          }
      }
++
++    MouseArea {
++        id: moreArea
++        visible: root.moreWidth > 0
++        anchors.right: parent.right
++        width: root.moreWidth + 10
++        height: parent.height
++        hoverEnabled: true
++        cursorShape: Qt.PointingHandCursor
++        onClicked: root.rightClicked()
++    }
 +
 +    WheelStep {
 +        visible: root.wheelEnabled
 +        enabled: root.wheelEnabled
 +        onStepped: dir => root.scrolled(dir)
 +    }
++
++    Rectangle {
++        id: tipBubble
++        readonly property bool wanted: root.tip !== "" && root.hovered && !area.pressed
++        property bool shown: false
++        onWantedChanged: if (!wanted) shown = false
++
++        anchors.horizontalCenter: parent.horizontalCenter
++        y: -height - 4
++        width: tipText.implicitWidth + 28
++        height: 36
++        radius: height / 2
++        color: mt.pLine
++        border.width: 2
++        border.color: mt.accentCyan
++        opacity: shown ? 1 : 0
++        visible: opacity > 0.01
++        antialiasing: true
++
++        Behavior on opacity {
++            NumberAnimation {
++                duration: 110
++            }
++        }
++
++        Timer {
++            // Long enough that crossing the panel does not set off every name on the way.
++            interval: 220
++            running: tipBubble.wanted
++            onTriggered: tipBubble.shown = true
++        }
++
++        Text {
++            id: tipText
++            anchors.centerIn: parent
++            text: root.tip
++            color: "white"
++            font.family: mt.fontFamily
++            font.pixelSize: 18
++            font.weight: Font.DemiBold
++        }
++    }
  }
+diff --git a/sekaipop/modules/sekai/quickPanel/SheetTag.qml b/sekaipop/modules/sekai/quickPanel/SheetTag.qml
+new file mode 100644
+index 0000000..3fc9d00
+--- /dev/null
++++ b/sekaipop/modules/sekai/quickPanel/SheetTag.qml
+@@ -0,0 +1,66 @@
++import QtQuick
++import Quickshell
++import qs.modules.common
++import qs.modules.common.widgets
++
++// A tag sitting on the top edge of the Quick Panel's notification sheet: the
++// "Notifications" title that pulls the sheet up, and "Clear all" (QuickPanelFace.qml).
++Rectangle {
++    id: sheetTag
++
++    // This monitor's theme: Theme.of() gives the shell's own unless the monitor has one.
++    readonly property var mt: Theme.of(QsWindow.window)
++
++    property string text: ""
++    // "up" / "down": a chevron after the text. "" = none.
++    property string glyph: ""
++    property bool active: true
++    signal clicked()
++
++    height: 40
++    width: tagRow.implicitWidth + 44
++    radius: height / 2
++    color: tagArea.containsMouse ? mt.accentMint : mt.pSurface
++    border.width: 3
++    border.color: mt.pLine
++    antialiasing: true
++
++    Behavior on color {
++        ColorAnimation {
++            duration: 120
++        }
++    }
++
++    Row {
++        id: tagRow
++        anchors.centerIn: parent
++        spacing: 4
++
++        Text {
++            text: sheetTag.text
++            color: tagArea.containsMouse ? mt.colBorder : mt.pInk
++            font.family: mt.fontFamily
++            font.pixelSize: 20
++            font.weight: Font.ExtraBold
++            font.styleName: mt.fontStyleBold
++        }
++
++        MaterialIcon {
++            visible: sheetTag.glyph !== "" && sheetTag.active
++            anchors.verticalCenter: parent.verticalCenter
++            name: "expand_more"
++            rotation: sheetTag.glyph === "up" ? 180 : 0
++            size: 24
++            color: tagArea.containsMouse ? mt.colBorder : mt.pInk
++        }
++    }
++
++    MouseArea {
++        id: tagArea
++        anchors.fill: parent
++        hoverEnabled: true
++        enabled: sheetTag.active
++        cursorShape: Qt.PointingHandCursor
++        onClicked: sheetTag.clicked()
++    }
++}
 diff --git a/sekaipop/modules/sekai/quickPanel/VolumeMixerDialog.qml b/sekaipop/modules/sekai/quickPanel/VolumeMixerDialog.qml
 index 223599d..d2c7fc0 100644
 --- a/sekaipop/modules/sekai/quickPanel/VolumeMixerDialog.qml
@@ -5645,10 +7045,52 @@ index de8e372..abbfb84 100644
                  { who: "InioX · matugen", what: "Colours drawn from the wallpaper" },
                  { who: "CapnKitten · refact0r", what: "Material Discord and system24, the base of the Discord theme" },
 diff --git a/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml b/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
-index 10a4d28..01b1c41 100644
+index 10a4d28..be3149d 100644
 --- a/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
 +++ b/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
-@@ -489,6 +489,30 @@ SettingsPage {
+@@ -305,11 +305,12 @@ SettingsPage {
+ 
+         SettingChoice {
+             label: "Lockscreen style"
+-            sublabel: "Gacha: the Project Sekai screen. Calendar: a printed poster with framed pictures from your wallpaper"
++            sublabel: "Gacha: the Project Sekai screen. Calendar: a printed poster with framed pictures from your wallpaper. Calm: only the time, and typing makes ripples on your wallpaper"
+             current: SettingsService.get("lock.style")
+             options: [
+                 { id: "gacha", label: "Gacha", icon: "stars" },
+-                { id: "calendar", label: "Calendar", icon: "calendar_month" }
++                { id: "calendar", label: "Calendar", icon: "calendar_month" },
++                { id: "calm", label: "Calm", icon: "nightlight" }
+             ]
+             onPicked: id => SettingsService.set("lock.style", id)
+         }
+@@ -351,7 +352,7 @@ SettingsPage {
+             icon: "lyrics"
+             label: "Lyrics on the lockscreen"
+             detail: SettingsService.flag("lock.lyrics")
+-                ? (SettingsService.get("lock.style") === "calendar" ? "Gacha lockscreen only" : "Asks the lyrics providers for the song that is playing")
++                ? (SettingsService.get("lock.style") !== "gacha" ? "Gacha lockscreen only" : "Asks the lyrics providers for the song that is playing")
+                 : "OFF"
+             checked: SettingsService.flag("lock.lyrics")
+             onToggled: SettingsService.toggle("lock.lyrics")
+@@ -368,7 +369,7 @@ SettingsPage {
+         SettingToggle {
+             icon: "blur_on"
+             label: "Blur lock wallpaper"
+-            detail: SettingsService.get("lock.style") === "calendar" ? "Gacha lockscreen only" : ""
++            detail: SettingsService.get("lock.style") === "calendar" ? "Gacha and Calm lockscreens only" : ""
+             checked: SettingsService.flag("lock.blur")
+             onToggled: SettingsService.toggle("lock.blur")
+         }
+@@ -376,7 +377,7 @@ SettingsPage {
+         SettingToggle {
+             icon: "auto_awesome"
+             label: "Lockscreen animations"
+-            detail: SettingsService.flag("lock.animations") ? (SettingsService.get("lock.style") === "calendar" ? "Gacha lockscreen only" : "Sparkles on (turn off to save GPU)") : "OFF (no sparkles, lighter on the GPU)"
++            detail: SettingsService.flag("lock.animations") ? (SettingsService.get("lock.style") === "calendar" ? "Gacha and Calm lockscreens only" : (SettingsService.get("lock.style") === "calm" ? "Typing makes ripples on the wallpaper" : "Sparkles on (turn off to save GPU)")) : "OFF (no sparkles, no ripples, lighter on the GPU)"
+             checked: SettingsService.flag("lock.animations")
+             onToggled: SettingsService.toggle("lock.animations")
+         }
+@@ -489,6 +490,30 @@ SettingsPage {
              ]
              onPicked: id => SettingsService.set("idle.sleepAction", id)
          }
@@ -6490,7 +7932,7 @@ index 6d17848..d961d96 100755
      crop)
          png="$1"; x="$2"; y="$3"; w="$4"; h="$5"; scale="$6"; out="$7"
 diff --git a/sekaipop/services/DesktopPresetService.qml b/sekaipop/services/DesktopPresetService.qml
-index 16958a9..50f44e7 100644
+index 16958a9..0c57fac 100644
 --- a/sekaipop/services/DesktopPresetService.qml
 +++ b/sekaipop/services/DesktopPresetService.qml
 @@ -188,7 +188,10 @@ Singleton {
@@ -6505,6 +7947,15 @@ index 16958a9..50f44e7 100644
      ]
  
      // True for a Settings Panel key a preset never reads or writes.
+@@ -331,7 +334,7 @@ Singleton {
+     function wearLock(l) {
+         if (!l || typeof l !== "object")
+             return
+-        if (l.style === "gacha" || l.style === "calendar")
++        if (l.style === "gacha" || l.style === "calendar" || l.style === "calm")
+             SettingsService.set("lock.style", l.style)
+     }
+ 
 diff --git a/sekaipop/services/EqualizerService.qml b/sekaipop/services/EqualizerService.qml
 deleted file mode 100644
 index 17abfde..0000000
@@ -7739,7 +9190,7 @@ index 7d692b9..4da827f 100644
          // take it down at once and open the picker once it is really gone.
          if (root.previewShown || Date.now() - root.previewHiddenAt < 450) {
 diff --git a/sekaipop/services/SettingsService.qml b/sekaipop/services/SettingsService.qml
-index 0e76de0..87f89a7 100644
+index 0e76de0..cfcd0a5 100644
 --- a/sekaipop/services/SettingsService.qml
 +++ b/sekaipop/services/SettingsService.qml
 @@ -78,6 +78,8 @@ Singleton {
@@ -7751,6 +9202,15 @@ index 0e76de0..87f89a7 100644
          // Low-battery notifications at 20 / 15 / 10 / 5 % while running on battery (services/BatteryAlertService.qml). A desktop with no battery never sees them.
          "battery.alerts": true,
          "panel.hotEdge": true,
+@@ -109,7 +111,7 @@ Singleton {
+         "lock.animations": true,
+         // The Settings page you left off on (a page id from SettingsFace.qml), "" = the menu.
+         "settings.page": "",
+-        // The lockscreen's look: gacha (the Project Sekai gacha screen) | calendar (framed pictures cut out of your wallpaper, the month, power keys).
++        // The lockscreen's look: gacha (the Project Sekai gacha screen) | calendar (framed pictures cut out of your wallpaper, the month, power keys) | calm (the wallpaper and the time; just type).
+         "lock.style": "gacha",
+         // Calendar lockscreen: where each frame's picture comes from: auto (the interesting parts of the wallpaper) | fixed (always the same spots).
+         "lock.crop": "auto",
 @@ -133,6 +135,7 @@ Singleton {
          "idle.screenOff": 10,
          "idle.sleep": 15,
@@ -7809,6 +9269,196 @@ index d2aaa05..a410404 100644
      // On: the note analyzer (scripts/cava/sekai_analyzer.py, needs python3 + numpy)
      // is the audio tap and tells kick / snare / hat / bass / a held lead tone
      // apart. Off: plain cava bands, with the older band-based note guessing.
+diff --git a/sekaipop/shaders/lock_ripple.frag b/sekaipop/shaders/lock_ripple.frag
+new file mode 100644
+index 0000000..36b99e3
+--- /dev/null
++++ b/sekaipop/shaders/lock_ripple.frag
+@@ -0,0 +1,72 @@
++#version 440
++// Drops falling on the lockscreen's picture (LockRipples.qml): each one sends a few rings
++// outwards that bend what is under them, like looking down into shallow water.
++// Distances are in screen heights, so the rings are round on every monitor.
++
++layout(location = 0) in vec2 qt_TexCoord0;
++layout(location = 0) out vec4 fragColor;
++
++layout(std140, binding = 0) uniform buf {
++    mat4 qt_Matrix;
++    float qt_Opacity;
++    float aspect;
++    float time;
++    vec4 glint;
++    // x, y (0..1 of the screen), when it fell (the same clock as `time`), strength (0 = none)
++    vec4 drop0;
++    vec4 drop1;
++    vec4 drop2;
++    vec4 drop3;
++    vec4 drop4;
++    vec4 drop5;
++    vec4 drop6;
++    vec4 drop7;
++    vec4 drop8;
++    vec4 drop9;
++    vec4 drop10;
++    vec4 drop11;
++};
++
++layout(binding = 1) uniform sampler2D source;
++
++const float SPEED = 0.68;
++const float WAVELENGTH = 0.14;
++const float TRAIN = 0.13;      // how wide the group of rings is
++const float FADE = 1.0;        // per second; LockRipples.lifeMs must outlast it
++const float BEND = 0.026;
++const float STEEPEST = 1.5;    // where rings pile up, the water gets no steeper than this
++
++vec2 slopeOf(vec4 drop, vec2 p) {
++    float age = time - drop.z;
++    if (drop.w <= 0.0 || age <= 0.0)
++        return vec2(0.0);
++    vec2 away = p - vec2(drop.x * aspect, drop.y);
++    float d = max(length(away), 0.0001);
++    // A heavier drop makes longer waves, and longer waves run faster, so rings of different
++    // sizes catch up with each other and cross.
++    float size = clamp(sqrt(drop.w), 0.7, 1.5);
++    float behind = d - SPEED * sqrt(size) * age;
++    float width = TRAIN * size;
++    float train = exp(-pow((behind + width * 0.8) / width, 2.0));
++    float strength = drop.w * exp(-FADE * age) * smoothstep(0.0, 0.03, d) / (1.0 + 0.8 * d);
++    return away / d * cos(behind * 6.28318 / (WAVELENGTH * size)) * train * strength;
++}
++
++void main() {
++    vec2 p = vec2(qt_TexCoord0.x * aspect, qt_TexCoord0.y);
++    vec2 slope = slopeOf(drop0, p) + slopeOf(drop1, p) + slopeOf(drop2, p) + slopeOf(drop3, p)
++               + slopeOf(drop4, p) + slopeOf(drop5, p) + slopeOf(drop6, p) + slopeOf(drop7, p)
++               + slopeOf(drop8, p) + slopeOf(drop9, p) + slopeOf(drop10, p) + slopeOf(drop11, p);
++    // Crossing rings add up or cancel out; this keeps a pile of them from tearing the picture.
++    slope /= sqrt(1.0 + dot(slope, slope) / (STEEPEST * STEEPEST));
++
++    vec2 uv = clamp(qt_TexCoord0 + slope * BEND * vec2(1.0 / aspect, 1.0), 0.0, 1.0);
++    vec3 color = texture(source, uv).rgb;
++
++    // Lit from the top left: the side of a ring that faces it shines, the other is in shade.
++    float light = dot(slope, normalize(vec2(-0.5, -0.85)));
++    color *= 1.0 - 0.45 * clamp(-light, 0.0, 1.0);
++    color += glint.rgb * 0.62 * pow(clamp(light, 0.0, 1.0), 1.4);
++
++    fragColor = vec4(color, 1.0) * qt_Opacity;
++}
+diff --git a/sekaipop/shaders/lock_ripple.frag.qsb b/sekaipop/shaders/lock_ripple.frag.qsb
+new file mode 100644
+index 0000000000000000000000000000000000000000..32a8e3bb77f6e59d2f5afe810794e5110ac00293
+GIT binary patch
+literal 5062
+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
+USdmvO<E?Fh>*q84Oq0z80B&DL#Q*>R
+
+literal 0
+HcmV?d00001
+
 diff --git a/sekaipop/shell.qml b/sekaipop/shell.qml
 index 443b222..e5d05db 100644
 --- a/sekaipop/shell.qml

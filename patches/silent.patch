@@ -1,0 +1,770 @@
+diff --git a/Main.qml b/Main.qml
+index e2759b2..9b9c6f5 100644
+--- a/Main.qml
++++ b/Main.qml
+@@ -49,7 +49,7 @@ Item {
+             name: "loginState"
+             PropertyChanges {
+                 target: lockScreen
+-                opacity: 0.0
++                opacity: 1.0 // The clock stays on screen while you log in
+             }
+             PropertyChanges {
+                 target: loginScreen
+@@ -97,6 +97,10 @@ Item {
+         // height: geometry.height
+ 		anchors.fill: parent
+ 
++        Item {
++        id: picture
++        anchors.fill: parent
++
+         // AnimatedImage { // `.gif`s are seg faulting with multi monitors... QT/SDDM issue?
+         Image {
+             // Background
+@@ -211,6 +215,26 @@ Item {
+             blur: blurMax > 0 ? 1.0 : 0.0
+             autoPaddingEnabled: false
+         }
++        }
++
++        // The picture's lights: typing the password turns them on.
++        Loader {
++            anchors.fill: parent
++            active: Config.enableAnimations
++            sourceComponent: Neon {
++                id: neon
++                scene: picture
++                typedLength: loginScreen.password.text.length
++                authenticating: loginScreen.state === "authenticating"
++
++                Connections {
++                    target: sddm
++                    function onLoginFailed() {
++                        neon.fail();
++                    }
++                }
++            }
++        }
+ 
+         Item {
+             id: screenContainer
+diff --git a/components/Avatar.qml b/components/Avatar.qml
+index 8250850..0a421f7 100644
+--- a/components/Avatar.qml
++++ b/components/Avatar.qml
+@@ -26,8 +26,7 @@ Rectangle {
+     Rectangle {
+         anchors.fill: parent
+         radius: avatar.squareRadius
+-        color: Config.passwordInputBackgroundColor
+-        opacity: Config.passwordInputBackgroundOpacity
++        color: avatar.strokeColor // The stock face is a dark silhouette: it needs a light disc
+         visible: true
+     }
+ 
+diff --git a/components/LockScreen.qml b/components/LockScreen.qml
+index 79cc1f7..0e3d3ce 100644
+--- a/components/LockScreen.qml
++++ b/components/LockScreen.qml
+@@ -73,7 +73,7 @@ Item {
+ 
+     ColumnLayout {
+         id: messagePositioner
+-        visible: Config.lockMessageDisplay
++        visible: Config.lockMessageDisplay && lockScreen.enabled
+         spacing: Config.lockMessageSpacing
+         Item {
+             Layout.alignment: Config.lockMessageAlign === "left" ? Qt.AlignLeft : (Config.lockMessageAlign === "right" ? Qt.AlignRight : Qt.AlignHCenter)
+diff --git a/components/LoginScreen.qml b/components/LoginScreen.qml
+index eb2b8ad..ebea0fe 100644
+--- a/components/LoginScreen.qml
++++ b/components/LoginScreen.qml
+@@ -65,6 +65,8 @@ Item {
+             safeStateChange("normal");
+             loginMessage.warn(textConstants.loginFailed || "Login failed", "error");
+             password.text = "";
++            if (Config.enableAnimations)
++                shake.restart();
+         }
+         function onInformationMessage(message) {
+             loginMessage.warn(message, "error");
+@@ -103,6 +105,15 @@ Item {
+         width: Config.loginAreaPosition === "left" || Config.loginAreaPosition === "right" ? (Config.avatarActiveSize + Config.usernameMargin + loginArea.width) : userSelector.width
+         height: childrenRect.height
+         scale: 0.5 // Initial animation
++        transform: Translate { id: shift }
++
++        SequentialAnimation {
++            id: shake
++            NumberAnimation { target: shift; property: "x"; to: -20; duration: 55 }
++            NumberAnimation { target: shift; property: "x"; to: 15; duration: 70 }
++            NumberAnimation { target: shift; property: "x"; to: -8; duration: 70 }
++            NumberAnimation { target: shift; property: "x"; to: 0; duration: 60 }
++        }
+ 
+         Behavior on scale {
+             enabled: Config.enableAnimations
+diff --git a/components/Neon.qml b/components/Neon.qml
+new file mode 100644
+index 0000000..039412d
+--- /dev/null
++++ b/components/Neon.qml
+@@ -0,0 +1,111 @@
++import QtQuick
++
++// Shows `scene` as a neon sign waiting for power: only the outlines glow until somebody
++// types, every character lets more light in, and Enter lights the whole picture.
++//
++// It covers the scene. If the shaders cannot load nothing is drawn here, and the plain
++// picture under it is what you see.
++Item {
++    id: root
++
++    // The picture. Same size as this item.
++    required property Item scene
++    property int typedLength: 0
++    property bool authenticating: false
++    property color neon: "#6f78ff"
++
++    // Each character adds less than the one before, and typing alone never gets to the full
++    // picture: that is what Enter is for.
++    readonly property real typedCharge: root.typedLength === 0 ? 0 : 0.78 - 0.5 * Math.exp(-(root.typedLength - 1) / 4)
++    property real charge: root.authenticating ? 1 : root.typedCharge
++    property real flash: 0
++    property real power: 0
++
++    Behavior on charge {
++        NumberAnimation { duration: 450; easing.type: Easing.OutCubic }
++    }
++
++    property int previousLength: 0
++    onTypedLengthChanged: {
++        if (root.typedLength > root.previousLength)
++            flashAnim.restart()
++        root.previousLength = root.typedLength
++    }
++
++    // It jumps up and dies away slowly, so quick typing keeps it glowing instead of blinking.
++    NumberAnimation {
++        id: flashAnim
++        target: root
++        property: "flash"
++        from: 1
++        to: 0
++        duration: 700
++        easing.type: Easing.OutQuad
++    }
++
++    // The tube catches when the screen comes up. Neither this nor fail() dims more than
++    // three times a second: faster flashing can cause seizures.
++    SequentialAnimation {
++        id: strike
++        running: true
++        PauseAnimation { duration: 500 }
++        NumberAnimation { target: root; property: "power"; to: 0.55; duration: 60 }
++        NumberAnimation { target: root; property: "power"; to: 0.08; duration: 260 }
++        PauseAnimation { duration: 180 }
++        NumberAnimation { target: root; property: "power"; to: 0.75; duration: 60 }
++        NumberAnimation { target: root; property: "power"; to: 0.35; duration: 220 }
++        NumberAnimation { target: root; property: "power"; to: 1; duration: 700; easing.type: Easing.OutCubic }
++    }
++
++    // Wrong password: the power drops out, tries to come back, and settles.
++    function fail() {
++        strike.stop()
++        failure.restart()
++    }
++
++    SequentialAnimation {
++        id: failure
++        NumberAnimation { target: root; property: "power"; to: 0.15; duration: 80 }
++        PauseAnimation { duration: 170 }
++        NumberAnimation { target: root; property: "power"; to: 0.8; duration: 60 }
++        NumberAnimation { target: root; property: "power"; to: 0.1; duration: 240 }
++        PauseAnimation { duration: 160 }
++        NumberAnimation { target: root; property: "power"; to: 1; duration: 600; easing.type: Easing.OutCubic }
++    }
++
++    ShaderEffectSource {
++        id: picture
++        sourceItem: root.scene
++        visible: false
++    }
++
++    ShaderEffect {
++        id: edgePass
++        width: 1280
++        height: 720
++        visible: false
++        fragmentShader: Qt.resolvedUrl("../shaders/neon_edges.frag.qsb")
++        property var source: picture
++        property size texel: Qt.size(1 / width, 1 / height)
++    }
++
++    ShaderEffectSource {
++        id: edgeTexture
++        sourceItem: edgePass
++        textureSize: Qt.size(edgePass.width, edgePass.height)
++        mipmap: true
++        smooth: true
++        visible: false
++    }
++
++    ShaderEffect {
++        anchors.fill: parent
++        fragmentShader: Qt.resolvedUrl("../shaders/neon.frag.qsb")
++        property var source: picture
++        property var edges: edgeTexture
++        property real charge: root.charge
++        property real flash: root.flash
++        property real power: root.power
++        property color neon: root.neon
++    }
++}
+diff --git a/configs/rei.conf b/configs/rei.conf
+index 2c279e9..42a65b7 100644
+--- a/configs/rei.conf
++++ b/configs/rei.conf
+@@ -8,14 +8,14 @@ background-fill-mode = "fill"
+ 
+ [LockScreen]
+ display = true
+-padding-top = 0
++padding-top = 180
+ padding-right = 0
+-padding-bottom = 0
+-padding-left = 0
++padding-bottom = 150
++padding-left = 160
+ background = "rei.mp4"
+ use-background-color = false
+ background-color = "#000000"
+-blur = 32
++blur = 0
+ brightness = 0.0
+ saturation = 0.0
+ input-keystroke = false
+@@ -23,36 +23,36 @@ ignore-shift-key = false
+ 
+ [LockScreen.Clock]
+ display = true
+-position = "center-left"
+-align = "center"
++position = "top-left"
++align = "left"
+ format = "hh:mm"
+ font-family = "RedHatDisplay"
+-font-size = 120
++font-size = 150
+ font-weight = 900
+ color = "#C3C6FB"
+ 
+ [LockScreen.Date]
+ display = true
+-format = "dddd, MMMM dd, yyyy"
++format = "dddd, MMMM d"
+ locale = "en_US"
+ font-family = "RedHatDisplay"
+-font-size = 25
++font-size = 26
+ font-weight = 600
+ color = "#C3C6FB"
+-margin-top = -15
++margin-top = -20
+ 
+ [LockScreen.Message]
+-display = false
+-position = "bottom-center"
+-align = "center"
+-text = "Press any key"
++display = true
++position = "bottom-left"
++align = "left"
++text = "Press any key to log in"
+ font-family = "RedHatDisplay"
+-font-size = 12
+-font-weight = 400
+-display-icon = true
++font-size = 16
++font-weight = 600
++display-icon = false
+ icon = "enter.svg"
+ icon-size = 16
+-color = "#FFFFFF"
++color = "#C3C6FB"
+ paint-icon = true
+ spacing = 0
+ 
+@@ -66,13 +66,13 @@ saturation = 0.0
+ 
+ [LoginScreen.LoginArea]
+ position = "left"
+-margin = 50
++margin = 160
+ 
+ [LoginScreen.LoginArea.Avatar]
+-shape = "square"
++shape = "circle"
+ border-radius = 30
+-active-size = 120
+-inactive-size = 80
++active-size = 96
++inactive-size = 72
+ inactive-opacity = 0.35
+ active-border-size = 3
+ inactive-border-size = 3
+@@ -82,47 +82,47 @@ always-active = false
+ 
+ [LoginScreen.LoginArea.Username]
+ font-family = "RedHatDisplay"
+-font-size = 16
++font-size = 22
+ font-weight = 700
+-color = "#C3C6FB"
+-margin = 10
++color = "#FFFFFF"
++margin = 32
+ 
+ [LoginScreen.LoginArea.PasswordInput]
+-width = 200
+-height = 30
++width = 300
++height = 48
+ display-icon = true
+ font-family = "RedHatDisplay"
+-font-size = 12
++font-size = 16
+ icon = "password.svg"
+-icon-size = 16
+-content-color = "#C3C6FB"
+-background-color = "#000000"
+-background-opacity = 0.0
++icon-size = 20
++content-color = "#FFFFFF"
++background-color = "#191C4A"
++background-opacity = 0.9
+ border-size = 2
+ border-color = "#C3C6FB"
+-border-radius-left = 10
+-border-radius-right = 10
++border-radius-left = 14
++border-radius-right = 14
+ margin-top = 10
+ masked-character = "●"
+ 
+ [LoginScreen.LoginArea.LoginButton]
+ background-color = "#C3C6FB"
+-background-opacity = 0.0
+-active-background-color = "#C3C6FB"
++background-opacity = 1.0
++active-background-color = "#FFFFFF"
+ active-background-opacity = 1.0
+ icon = "arrow-right.svg"
+-icon-size = 18
+-content-color = "#C3C6FB"
+-active-content-color = "#000000"
++icon-size = 22
++content-color = "#0B0D2E"
++active-content-color = "#0B0D2E"
+ border-size = 2
+ border-color = "#C3C6FB"
+-border-radius-left = 10
+-border-radius-right = 10
+-margin-left = 5
++border-radius-left = 14
++border-radius-right = 14
++margin-left = 12
+ show-text-if-no-password = true
+-hide-if-not-needed = true
++hide-if-not-needed = false
+ font-family = "RedHatDisplay"
+-font-size = 12
++font-size = 16
+ font-weight = 600
+ 
+ [LoginScreen.LoginArea.Spinner]
+@@ -130,7 +130,7 @@ display-text = true
+ text = "Logging in"
+ font-family = "RedHatDisplay"
+ font-weight = 600
+-font-size = 14
++font-size = 16
+ icon-size = 30
+ icon = "spinner.svg"
+ color = "#FFFFFF"
+@@ -138,106 +138,106 @@ spacing = 5
+ 
+ [LoginScreen.LoginArea.WarningMessage]
+ font-family = "RedHatDisplay"
+-font-size = 11
+-font-weight = 400
++font-size = 15
++font-weight = 600
+ normal-color = "#FFFFFF"
+-warning-color = "#FFFFFF"
+-error-color = "#FFFFFF"
+-margin-top = 10
++warning-color = "#FFD479"
++error-color = "#FF9DAA"
++margin-top = 16
+ 
+ [LoginScreen.MenuArea.Buttons]
+ margin-top = 0
+ margin-right = 0
+-margin-bottom = 100
+-margin-left = 100
+-size = 30
+-border-radius = 5
+-spacing = 10
++margin-bottom = 144
++margin-left = 160
++size = 44
++border-radius = 12
++spacing = 16
+ font-family = "RedHatDisplay"
+ 
+ [LoginScreen.MenuArea.Popups]
+ max-height = 300
+-item-height = 30
+-item-spacing = 2
+-padding = 5
++item-height = 44
++item-spacing = 4
++padding = 8
+ display-scrollbar = false
+-margin = 5
+-background-color = "#000000"
++margin = 10
++background-color = "#11133A"
+ background-opacity = 1.0
+ active-option-background-color = "#c3c6fb"
+ active-option-background-opacity = 1.0
+ content-color = "#c3c6fb"
+ active-content-color = "#000000"
+ font-family = "RedHatDisplay"
+-border-size = 2
++border-size = 1
+ border-color = "#c3c6fb"
+-font-size = 11
+-icon-size = 16
++font-size = 15
++icon-size = 20
+ 
+ [LoginScreen.MenuArea.Session]
+ display = true
+ position = "bottom-left"
+ index = 4
+ popup-direction = "up"
+-popup-align = "center"
++popup-align = "start"
+ display-session-name = true
+-button-width = 100
+-popup-width = 200
++button-width = 150
++popup-width = 260
+ background-color = "#c3c6fb"
+-background-opacity = 0.0
++background-opacity = 0.16
+ active-background-opacity = 1.0
+-content-color = "#C3C6FB"
++content-color = "#E4E5FF"
+ active-content-color = "#000000"
+-border-size = 0
+-font-size = 10
+-icon-size = 16
++border-size = 1
++font-size = 15
++icon-size = 22
+ 
+ [LoginScreen.MenuArea.Layout]
+ display = true
+ position = "bottom-left"
+ index = 3
+ popup-direction = "up"
+-popup-align = "center"
+-popup-width = 180
++popup-align = "start"
++popup-width = 220
+ display-layout-name = true
+ background-color = "#C3C6FB"
+-background-opacity = 0.0
++background-opacity = 0.16
+ active-background-opacity = 1.0
+-content-color = "#C3C6FB"
++content-color = "#E4E5FF"
+ active-content-color = "#000000"
+-border-size = 0
+-font-size = 10
++border-size = 1
++font-size = 15
+ icon = "language.svg"
+-icon-size = 16
++icon-size = 22
+ 
+ [LoginScreen.MenuArea.Keyboard]
+ display = true
+ position = "bottom-left"
+ index = 2
+ background-color = "#C3C6FB"
+-background-opacity = 0.0
++background-opacity = 0.16
+ active-background-opacity = 1.0
+-content-color = "#C3C6FB"
++content-color = "#E4E5FF"
+ active-content-color = "#000000"
+-border-size = 0
++border-size = 1
+ icon = "keyboard.svg"
+-icon-size = 16
++icon-size = 22
+ 
+ [LoginScreen.MenuArea.Power]
+ display = true
+ position = "bottom-left"
+ index = 1
+ popup-direction = "up"
+-popup-align = "center"
+-popup-width = 100
++popup-align = "start"
++popup-width = 180
+ background-color = "#C3C6FB"
+-background-opacity = 0.0
++background-opacity = 0.16
+ active-background-opacity = 1.0
+-content-color = "#C3C6FB"
++content-color = "#E4E5FF"
+ active-content-color = "#000000"
+-border-size = 0
++border-size = 1
+ icon = "power.svg"
+-icon-size = 16
++icon-size = 22
+ 
+ [LoginScreen.VirtualKeyboard]
+ scale = 1.0
+@@ -260,7 +260,7 @@ restrict-input = "none"
+ [Tooltips]
+ enable = true
+ font-family = "RedHatDisplay"
+-font-size = 11
++font-size = 14
+ content-color = "#C3C6FB"
+ background-color = "#000000"
+ background-opacity = 1.0
+diff --git a/shaders/neon.frag b/shaders/neon.frag
+new file mode 100644
+index 0000000..772a266
+--- /dev/null
++++ b/shaders/neon.frag
+@@ -0,0 +1,41 @@
++#version 440
++// The picture as a neon sign (components/Neon.qml): with no charge only its outlines glow,
++// and charge lets the light run from the outlines into the picture until it is all lit.
++
++layout(location = 0) in vec2 qt_TexCoord0;
++layout(location = 0) out vec4 fragColor;
++
++layout(std140, binding = 0) uniform buf {
++    mat4 qt_Matrix;
++    float qt_Opacity;
++    float charge;   // 0 = outlines only, 1 = the picture as it is
++    float flash;    // the glow of a key just pressed
++    float power;    // 0 = the tube is off
++    vec4 neon;
++};
++
++layout(binding = 1) uniform sampler2D source;
++layout(binding = 2) uniform sampler2D edges;    // mipmapped: a small level is a wide blur
++
++float glow(float level) {
++    return texture(edges, qt_TexCoord0, level).r;
++}
++
++void main() {
++    vec3 picture = texture(source, qt_TexCoord0).rgb;
++    float line = glow(0.0);
++    float near = 0.5 * glow(3.0) + 0.5 * glow(4.0);
++    float wide = 0.5 * glow(5.5) + 0.5 * glow(6.5);
++
++    // How far from an outline this is, 0..1: the light gets there last.
++    float distant = 1.0 - clamp(1.6 * near + 2.2 * wide, 0.0, 1.0);
++    float lit = smoothstep(0.0, 0.45, charge * 1.45 - distant);
++
++    vec3 outline = mix(neon.rgb, vec3(1.0), 0.35 * line) * line
++                 + neon.rgb * (0.95 * near + 0.75 * wide) + picture * 0.05;
++    // The front of the light is still blue; behind it the picture has its own colours.
++    vec3 color = mix(outline, picture * mix(neon.rgb, vec3(1.0), lit), lit);
++    color += neon.rgb * flash * (0.35 * line + 0.55 * near + 0.45 * wide);
++
++    fragColor = vec4(color * power, 1.0) * qt_Opacity;
++}
+diff --git a/shaders/neon.frag.qsb b/shaders/neon.frag.qsb
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed40c05bfbb52b9668796ba7831063af9af03f0a
+GIT binary patch
+literal 3131
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/shaders/neon_edges.frag b/shaders/neon_edges.frag
+new file mode 100644
+index 0000000..058a330
+--- /dev/null
++++ b/shaders/neon_edges.frag
+@@ -0,0 +1,28 @@
++#version 440
++// The outlines of the picture, white on black (components/Neon.qml).
++
++layout(location = 0) in vec2 qt_TexCoord0;
++layout(location = 0) out vec4 fragColor;
++
++layout(std140, binding = 0) uniform buf {
++    mat4 qt_Matrix;
++    float qt_Opacity;
++    vec2 texel;
++};
++
++layout(binding = 1) uniform sampler2D source;
++
++float lightAt(float x, float y) {
++    return dot(texture(source, qt_TexCoord0 + vec2(x, y) * texel).rgb, vec3(0.35, 0.35, 0.30));
++}
++
++void main() {
++    float a = lightAt(-1.0, -1.0), b = lightAt(0.0, -1.0), c = lightAt(1.0, -1.0);
++    float d = lightAt(-1.0, 0.0), e = lightAt(1.0, 0.0);
++    float f = lightAt(-1.0, 1.0), g = lightAt(0.0, 1.0), h = lightAt(1.0, 1.0);
++    float across = (c + 2.0 * e + h) - (a + 2.0 * d + f);
++    float down = (f + 2.0 * g + h) - (a + 2.0 * b + c);
++    // The low end is cut: the video's compression noise is not an outline.
++    float edge = smoothstep(0.35, 1.5, length(vec2(across, down)));
++    fragColor = vec4(vec3(edge), 1.0) * qt_Opacity;
++}
+diff --git a/shaders/neon_edges.frag.qsb b/shaders/neon_edges.frag.qsb
+new file mode 100644
+index 0000000000000000000000000000000000000000..eaeef23c106e6817c13eabc8ff788df536dcc94d
+GIT binary patch
+literal 2591
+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
+
+literal 0
+HcmV?d00001
+

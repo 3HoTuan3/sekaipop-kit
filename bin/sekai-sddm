@@ -14,7 +14,10 @@ MAIN_CONF=/etc/sddm.conf                       # read last, so its own Current= 
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/sekaipop-kit
 here=$(dirname "$(realpath "$0")")
 LIST=$here/../data/sddm.tsv
-[ -f "$LIST" ] || LIST=${XDG_DATA_HOME:-$HOME/.local/share}/sekaipop-kit/sddm.tsv
+SILENT_PATCH=$here/../patches/silent.patch
+installed=${XDG_DATA_HOME:-$HOME/.local/share}/sekaipop-kit
+[ -f "$LIST" ] || LIST=$installed/sddm.tsv
+[ -f "$SILENT_PATCH" ] || SILENT_PATCH=$installed/silent.patch
 
 die() { echo "sekai-sddm: $*" >&2; exit 1; }
 
@@ -22,6 +25,19 @@ fetch() { # fetch <url> <commit> <folder>
     [ -d "$3/.git" ] || git clone -q --filter=blob:none --no-checkout "$1" "$3"
     git -C "$3" cat-file -e "$2" 2>/dev/null || git -C "$3" fetch -q origin "$2"
     git -C "$3" checkout -q --force "$2"
+}
+
+# The sizes in rei.conf are for a 900 px high screen. SDDM draws in real pixels, so follow the
+# tallest connected one.
+screen_scale() {
+    local connector mode height=900
+    for connector in /sys/class/drm/card*-*; do
+        [ "$(cat "$connector/status" 2>/dev/null)" = connected ] || continue
+        mode=$(head -n 1 "$connector/modes")   # "2560x1440", the preferred mode first
+        mode=${mode#*x}; mode=${mode%%[!0-9]*}
+        [ "${mode:-0}" -gt "$height" ] && height=$mode
+    done
+    LC_ALL=C awk -v h="$height" 'BEGIN { printf "%.1f", h / 900 }'
 }
 
 mapfile -t rows < <(grep -v '^#' "$LIST")
@@ -57,6 +73,7 @@ case "$theme" in
     silent)
         fetch https://github.com/uiriansan/SilentSDDM.git "$SILENT_COMMIT" "$CACHE/$theme"
         fonts=$CACHE/$theme/fonts
+        [ -f "$SILENT_PATCH" ] || die "thiếu $SILENT_PATCH; chạy lại install.sh"
         ;;
     *) die "theme lạ trong $LIST: $theme" ;;
 esac
@@ -65,6 +82,10 @@ esac
 sudo rm -rf "${THEMES_DIR:?}/$theme"
 sudo mkdir -p "$THEMES_DIR/$theme" "$FONTS_DIR/$theme" /etc/sddm.conf.d
 git -C "$CACHE/$theme" archive HEAD | sudo tar x -C "$THEMES_DIR/$theme"
+if [ "$theme" = silent ]; then
+    sudo git -C "$THEMES_DIR/$theme" apply --whitespace=nowarn "$(realpath "$SILENT_PATCH")"
+    sudo sed -i "0,/^scale = /s/^scale = .*/scale = $(screen_scale)/" "$THEMES_DIR/$theme/configs/rei.conf"
+fi
 sudo sed -i "s|^ConfigFile=.*|ConfigFile=$config|" "$THEMES_DIR/$theme/metadata.desktop"
 sudo cp -r "$fonts/." "$FONTS_DIR/$theme/"
 sudo fc-cache -f "$FONTS_DIR"

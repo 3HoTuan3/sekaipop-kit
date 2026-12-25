@@ -94,7 +94,7 @@ install_preset() { # install_preset <name> <wallpaper file>
 
 install_presets() {
     step "3/5 Preset, hình nền, icon thư mục"
-    mkdir -p "$PRESETS" "$PREVIEWS" "$DATA/icons"
+    mkdir -p "$PRESETS" "$PREVIEWS" "$DATA/icons" "$WALLPAPERS"
     tar --zstd -xf "$KIT/icons/sekai-folders.tar.zst" -C "$DATA/icons"
 
     local default=$WALLPAPERS/default-wallpaper.png preset file url sha256
@@ -120,6 +120,7 @@ install_desktop() {
     local script file
     for script in "$KIT"/bin/*; do put "$script" "$BIN/${script##*/}"; done
     put "$KIT/data/sddm.tsv" "$DATA/sekaipop-kit/sddm.tsv"
+    put "$KIT/patches/silent.patch" "$DATA/sekaipop-kit/silent.patch"
     put "$KIT/quickshell/alttab.qml" "$CONFIG/quickshell/alttab/shell.qml"
     put "$KIT/rofi/sekai-preset.rasi" "$CONFIG/rofi/sekai-preset.rasi"
     for file in "$KIT"/hypr/custom/*.lua; do put "$file" "$CONFIG/hypr/custom/${file##*/}"; done

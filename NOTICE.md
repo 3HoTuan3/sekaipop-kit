@@ -5,6 +5,7 @@
 | Part | From | License |
 |---|---|---|
 | `patches/sekaipop.patch`, `presets/`, `hypr/` | Changes to [SekaiPop](https://github.com/Blapples/SekaiPop) by Blapples and contributors, which builds on [dots-hyprland](https://github.com/end-4/dots-hyprland) by end-4 | GPL-3.0 |
+| `patches/silent.patch` | Changes to [SilentSDDM](https://github.com/uiriansan/SilentSDDM) by uiriansan | GPL-3.0 |
 | `icons/`: goc, canh2d, nui-hoang-hon, dao-may | [Fluent-icon-theme](https://github.com/vinceliuice/Fluent-icon-theme) by vinceliuice | GPL-3.0 |
 | `icons/`: cay-co-thu, thao-nguyen | [Colloid-icon-theme](https://github.com/vinceliuice/Colloid-icon-theme) by vinceliuice | GPL-3.0 |
 | `icons/`: do, den, min | [Reversal-icon-theme](https://github.com/yeyushengfan258/Reversal-icon-theme) by yeyushengfan258 | GPL-3.0 |
