@@ -2207,10 +2207,16 @@ index 05592fc..af18b0c 100644
  
                          Row {
 diff --git a/sekaipop/modules/sekai/desktopWidgets/ClockWidget.qml b/sekaipop/modules/sekai/desktopWidgets/ClockWidget.qml
-index 3032f2a..f9e2432 100644
+index 3032f2a..2cbf77f 100644
 --- a/sekaipop/modules/sekai/desktopWidgets/ClockWidget.qml
 +++ b/sekaipop/modules/sekai/desktopWidgets/ClockWidget.qml
-@@ -949,7 +949,7 @@ PanelWindow {
+@@ -1,4 +1,5 @@
+ import QtQuick
++import QtQuick.Effects
+ import Quickshell
+ import Quickshell.Io
+ import Quickshell.Wayland
+@@ -949,7 +950,7 @@ PanelWindow {
                  // Which design is showing. 0 and 1 sit on the card; 2 and 3 are
                  // only the time, straight on the wallpaper.
                  readonly property int designIndex: ClockService.design
@@ -2219,7 +2225,7 @@ index 3032f2a..f9e2432 100644
                  readonly property var designNames: ["KEYS", "TOWER", "STICKER", "STACK"]
  
                  // Where the content starts on the card: the pill's own border +
-@@ -1183,12 +1183,71 @@ PanelWindow {
+@@ -1183,12 +1184,146 @@ PanelWindow {
                      z: 2
                      x: card.housed ? card.inset : card.pad
                      y: card.housed ? card.inset : card.pad
@@ -2234,56 +2240,131 @@ index 3032f2a..f9e2432 100644
 +                // ===== Smooth: one sheet of glass, big quiet digits (whatever design is picked) =====
 +                Component {
 +                    id: smoothDesign
-+                    Rectangle {
-+                        implicitWidth: Math.max(330, digits.implicitWidth + 64)
-+                        implicitHeight: 172
-+                        radius: 32
-+                        color: mt.dark ? Qt.rgba(0.085, 0.072, 0.125, 0.72) : Qt.rgba(0.95, 0.94, 0.98, 0.78)
-+                        border.width: 1
-+                        border.color: mt.dark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)
-+                        readonly property color ink: mt.dark ? "#f4f1ff" : "#1d1a29"
++                    // No box: type straight on the wallpaper, lifted by a soft shadow.
++                    Item {
++                        id: face
++                        implicitWidth: Math.max(440, digits.implicitWidth + 40)
++                        implicitHeight: stack.implicitHeight + 24
++                        readonly property color ink: "#ffffff"
++                        readonly property int today: (win.now.getDay() + 6) % 7     // Monday first
++                        readonly property var days: ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
++
++                        layer.enabled: true
++                        layer.effect: MultiEffect {
++                            shadowEnabled: true
++                            shadowColor: "#05040c"
++                            shadowOpacity: 0.75
++                            shadowBlur: 1.0
++                            blurMax: 40
++                            shadowVerticalOffset: 4
++                        }
 +
 +                        Column {
++                            id: stack
 +                            anchors.centerIn: parent
-+                            spacing: 4
++                            spacing: 2
++
++                            Text {
++                                anchors.horizontalCenter: parent.horizontalCenter
++                                text: face.days[face.today].toUpperCase()
++                                color: "#e4deff"
++                                font.family: mt.fontFamily
++                                font.pixelSize: 20
++                                font.weight: Font.Bold
++                                font.letterSpacing: 9
++                                leftPadding: 9      // the spacing after the last letter, evened out
++                            }
++
 +                            Row {
 +                                id: digits
 +                                anchors.horizontalCenter: parent.horizontalCenter
-+                                spacing: 8
++                                spacing: 14
++
 +                                Text {
-+                                    id: time
-+                                    text: win.hh + ":" + win.mm
-+                                    color: ink
++                                    id: hours
++                                    text: win.hh
++                                    color: face.ink
 +                                    font.family: mt.fontFamily
-+                                    font.pixelSize: 92
-+                                    font.weight: Font.DemiBold
-+                                    font.letterSpacing: -2
++                                    font.pixelSize: 148
++                                    font.variableAxes: ({ "wght": 700 })
++                                    font.letterSpacing: -4
 +                                }
++                                // two dots that breathe with the seconds
++                                Column {
++                                    anchors.verticalCenter: hours.verticalCenter
++                                    spacing: 24
++                                    opacity: win.secs % 2 ? 0.35 : 1
++                                    Behavior on opacity { NumberAnimation { duration: 600 } }
++                                    Repeater {
++                                        model: 2
++                                        delegate: Rectangle { width: 13; height: 13; radius: 7; color: "#a99cfb" }
++                                    }
++                                }
++                                // the minutes, thin, shading from white into the sea's blue
++                                Item {
++                                    width: minutes.implicitWidth
++                                    height: minutes.implicitHeight
++                                    Text {
++                                        id: minutes
++                                        text: win.mm
++                                        font.family: mt.fontFamily
++                                        font.pixelSize: 148
++                                        font.variableAxes: ({ "wght": 250 })
++                                        font.letterSpacing: -4
++                                        visible: false
++                                        layer.enabled: true
++                                    }
++                                    Rectangle {
++                                        anchors.fill: parent
++                                        gradient: Gradient {
++                                            GradientStop { position: 0.2; color: "#ffffff" }
++                                            GradientStop { position: 0.55; color: "#b7a8ff" }
++                                            GradientStop { position: 0.85; color: "#5fb4ff" }
++                                        }
++                                        layer.enabled: true
++                                        layer.effect: MultiEffect { maskEnabled: true; maskSource: minutes; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
++                                    }
++                                }
++                            }
++
++                            Row {
++                                anchors.horizontalCenter: parent.horizontalCenter
++                                spacing: 10
 +                                Text {
++                                    id: date
++                                    text: win.now.getDate() + " tháng " + (win.now.getMonth() + 1) + ", " + win.now.getFullYear()
++                                    color: face.ink
++                                    font.family: mt.fontFamily
++                                    font.pixelSize: 19
++                                    font.weight: Font.Medium
++                                }
++                                Rectangle {
 +                                    visible: !ClockService.use24h
-+                                    anchors.baseline: time.baseline
-+                                    text: win.pm ? "PM" : "AM"
++                                    anchors.verticalCenter: date.verticalCenter
++                                    width: half.implicitWidth + 16
++                                    height: 22
++                                    radius: 11
 +                                    color: "#8b7cf6"
-+                                    font.family: mt.fontFamily
-+                                    font.pixelSize: 20
-+                                    font.weight: Font.Bold
++                                    Text { id: half; anchors.centerIn: parent; text: win.pm ? "PM" : "AM"; color: "#ffffff"; font.family: mt.fontFamily; font.pixelSize: 12; font.weight: Font.Bold }
 +                                }
 +                            }
-+                            // the seconds of this minute
-+                            Rectangle {
++
++                            // the week: days gone are dim, today is the long one
++                            Row {
 +                                anchors.horizontalCenter: parent.horizontalCenter
-+                                width: 220; height: 4; radius: 2
-+                                color: Qt.rgba(ink.r, ink.g, ink.b, 0.12)
-+                                Rectangle { width: parent.width * (win.secs + 1) / 60; height: 4; radius: 2; color: "#8b7cf6" }
-+                            }
-+                            Text {
-+                                anchors.horizontalCenter: parent.horizontalCenter
-+                                topPadding: 4
-+                                text: Qt.formatDate(win.now, "dddd, d MMMM")
-+                                color: Qt.rgba(ink.r, ink.g, ink.b, 0.7)
-+                                font.family: mt.fontFamily
-+                                font.pixelSize: 16
-+                                font.weight: Font.Medium
++                                topPadding: 14
++                                spacing: 7
++                                Repeater {
++                                    model: 7
++                                    delegate: Rectangle {
++                                        required property int index
++                                        width: index === face.today ? 36 : 9
++                                        height: 9
++                                        radius: 5
++                                        color: index === face.today ? "#a99cfb" : "#ffffff"
++                                        opacity: index === face.today ? 1 : index < face.today ? 0.85 : 0.45
++                                    }
++                                }
 +                            }
 +                        }
 +                    }
@@ -2306,7 +2387,7 @@ index db534c0..de5dc37 100644
  
      readonly property string shellName: {
 diff --git a/sekaipop/modules/sekai/dock/Dock.qml b/sekaipop/modules/sekai/dock/Dock.qml
-index c97ec66..6dc14cb 100644
+index c97ec66..ba9474f 100644
 --- a/sekaipop/modules/sekai/dock/Dock.qml
 +++ b/sekaipop/modules/sekai/dock/Dock.qml
 @@ -163,7 +163,7 @@ PanelWindow {
@@ -2356,6 +2437,119 @@ index c97ec66..6dc14cb 100644
                                  : (slot.modelData.displayName ?? "")
                              elide: Text.ElideRight
                              color: mt.ink
+@@ -2905,7 +2907,7 @@ PanelWindow {
+                     // is a circle that fills its left end); the other styles keep the rounded
+                     // rectangle with the cover cut square at its left.
+                     cornerRadius: dockWindow.capKeys ? Math.min(widePill.capWidth, widePill.capHeight) / 2 : mt.radiusBadge
+-                    ringWidth: dockWindow.mediaRing
++                    ringWidth: mt.smooth ? 1 : dockWindow.mediaRing     // Smooth: the picture meets the edge
+                     borderWidth: dockWindow.capKeys ? 0 : mt.borderWidth
+                     flat: dockWindow.capKeys
+                     fillColor: dockWindow.capKeys ? mt.capBody : mt.surface
+@@ -2939,6 +2941,10 @@ PanelWindow {
+                         onTriggered: widePill.player.positionChanged()
+                     }
+ 
++                    // Capsule and Smooth cut the pictures round with a mask; the other styles
++                    // patch the corners with the ring (DockArtFrame).
++                    readonly property bool maskArt: dockWindow.capKeys || mt.smooth
++
+                     // Cover, wrapped like the bar's media pill: edge to edge at the left
+                     // end of the pill, as tall as it, with its outer corners following the
+                     // pill's own rounded shape and its right edge square.
+@@ -2949,7 +2955,7 @@ PanelWindow {
+                         anchors.bottom: parent.bottom
+                         // Capsule: a circle (as wide as the pill is tall), over the blur that
+                         // runs under it.
+-                        width: dockWindow.capKeys ? height : widePill.innerH
++                        width: dockWindow.capKeys || mt.smooth ? height : widePill.innerH
+                         z: 1
+ 
+                         readonly property real shapeRadius: Math.max(0, widePill.cornerRadius - widePill.ringWidth)
+@@ -2962,17 +2968,17 @@ PanelWindow {
+                         Item {
+                             id: wideArtLayer
+                             anchors.fill: parent
+-                            clip: !dockWindow.capKeys
++                            clip: !widePill.maskArt
+ 
+                             // Capsule: cut round with a mask (the square cover and its corner
+                             // patches below can't make a circle).
+-                            layer.enabled: dockWindow.capKeys
++                            layer.enabled: widePill.maskArt
+                             layer.smooth: true
+                             layer.mipmap: true
+                             layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * wideArt.texel * 2)),
+                                                        Math.max(1, Math.ceil(height * wideArt.texel * 2)))
+                             layer.effect: MultiEffect {
+-                                maskEnabled: dockWindow.capKeys
++                                maskEnabled: widePill.maskArt
+                                 maskSource: wideArtMask
+                             }
+ 
+@@ -3008,20 +3014,22 @@ PanelWindow {
+                             anchors.fill: parent
+                             visible: false
+ 
+-                            layer.enabled: dockWindow.capKeys
++                            layer.enabled: widePill.maskArt
+                             layer.smooth: true
+                             layer.textureSize: wideArtLayer.layer.textureSize
+ 
+                             Rectangle {
+-                                anchors.fill: parent
+-                                radius: Math.min(width, height) / 2
++                                // Smooth: rounded at the left only (the extra width falls outside).
++                                width: parent.width + (mt.smooth ? radius : 0)
++                                height: parent.height
++                                radius: dockWindow.capKeys ? Math.min(parent.width, parent.height) / 2 : wideArt.shapeRadius
+                                 color: "black"
+                                 antialiasing: true
+                             }
+                         }
+ 
+                         DockArtFrame {
+-                            visible: !dockWindow.capKeys
++                            visible: !widePill.maskArt
+                             edge: "left"
+                             cornerRadius: widePill.cornerRadius
+                             ringWidth: widePill.ringWidth
+@@ -3059,7 +3067,7 @@ PanelWindow {
+                                 // No fade-out to transparent at the edges (that was the haze).
+                                 autoPaddingEnabled: false
+                                 // Capsule: the whole pill's rounded shape.
+-                                maskEnabled: dockWindow.capKeys
++                                maskEnabled: widePill.maskArt
+                                 maskSource: wideBlurMask
+                             }
+ 
+@@ -3095,12 +3103,15 @@ PanelWindow {
+                             anchors.fill: parent
+                             visible: false
+ 
+-                            layer.enabled: dockWindow.capKeys
++                            layer.enabled: widePill.maskArt
+                             layer.smooth: true
+                             layer.textureSize: wideBlurLayer.layer.textureSize
+ 
+                             Rectangle {
+-                                anchors.fill: parent
++                                // Smooth: rounded at the right only, square against the cover.
++                                x: mt.smooth ? -radius : 0
++                                width: parent.width - x
++                                height: parent.height
+                                 radius: wideArt.shapeRadius
+                                 color: "black"
+                                 antialiasing: true
+@@ -3108,7 +3119,7 @@ PanelWindow {
+                         }
+ 
+                         DockArtFrame {
+-                            visible: !dockWindow.capKeys
++                            visible: !widePill.maskArt
+                             edge: "right"
+                             cornerRadius: widePill.cornerRadius
+                             ringWidth: widePill.ringWidth
 diff --git a/sekaipop/modules/sekai/dock/DockFilesCard.qml b/sekaipop/modules/sekai/dock/DockFilesCard.qml
 index eea17a9..4b1170f 100644
 --- a/sekaipop/modules/sekai/dock/DockFilesCard.qml
