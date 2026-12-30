@@ -28,8 +28,10 @@ hl.define_submap("alttab", function()
     -- Letting go of Alt = jump. ignore_mods: Hyprland compares the modifiers held when the
     -- key went DOWN, and Alt was already down before this submap began.
     local function done() sw("accept"); hl.dispatch(hl.dsp.submap("reset")) end
-    hl.bind("Alt_L", done, { release = true, ignore_mods = true, transparent = true })
-    hl.bind("Alt_R", done, { release = true, ignore_mods = true, transparent = true })
+    hl.bind("ALT + Alt_L", done, { release = true, ignore_mods = true })
+    hl.bind("ALT + Alt_R", done, { release = true, ignore_mods = true })
+    hl.bind("Alt_L", done, { release = true, ignore_mods = true })
+    hl.bind("Alt_R", done, { release = true, ignore_mods = true })
     hl.bind("ALT + Escape", function() sw("cancel"); hl.dispatch(hl.dsp.submap("reset")) end)
     hl.bind("Escape", function() sw("cancel"); hl.dispatch(hl.dsp.submap("reset")) end)
 end)

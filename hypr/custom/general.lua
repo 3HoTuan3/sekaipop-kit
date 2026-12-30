@@ -4,5 +4,9 @@
 hl.config({
     xwayland = {
         force_zero_scaling = true
+    },
+    cursor = {
+        -- Don't warp/jump the mouse cursor back to the focused window on Alt+Tab or workspace switch.
+        no_warps = true
     }
 })

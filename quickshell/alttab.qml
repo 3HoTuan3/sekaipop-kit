@@ -30,30 +30,45 @@ ShellRoot {
     }
 
     function next() {
-        if (!shown) { pendingStep = 1; lister.running = true; return }
+        if (!shown) {
+            if (Date.now() - earlyAcceptAt < 600) { pendingAccept = true; earlyAcceptAt = 0 }
+            pendingStep = 1
+            if (!lister.running) lister.running = true
+            return
+        }
         step(1)
     }
     function prev() {
-        if (!shown) { pendingStep = -1; lister.running = true; return }
+        if (!shown) {
+            if (Date.now() - earlyAcceptAt < 600) { pendingAccept = true; earlyAcceptAt = 0 }
+            pendingStep = -1
+            if (!lister.running) lister.running = true
+            return
+        }
         step(-1)
     }
     // Called by Hyprland (Alt released) and by this window's own key handler, whichever
     // comes first; the second finds nothing open and does nothing.
-    function accept() {
-        if (lister.running) { pendingAccept = true; return }
-        if (!shown) return
+    function accept(listReady) {
+        if (!listReady && lister.running) { pendingAccept = true; return }
+        if (!shown) {
+            // Alt+Tab tapped very fast: "accept" can beat "next" across two exec_cmd calls.
+            earlyAcceptAt = Date.now()
+            return
+        }
         const w = wins[sel]
         hide()
         if (w) Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + w.address + "\" })")
     }
     function hide() {
         const was = shown
-        shown = false; wins = []; sel = 0; pendingAccept = false
+        shown = false; wins = []; sel = 0; pendingAccept = false; earlyAcceptAt = 0
         if (was) Hyprland.dispatch("hl.dsp.submap(\"reset\")")
     }
 
     property int pendingStep: 0
     property bool pendingAccept: false
+    property double earlyAcceptAt: 0
 
     Process {
         id: lister
@@ -75,7 +90,8 @@ ShellRoot {
                 root.sel = root.wins.length > 1 ? (root.pendingStep < 0 ? root.wins.length - 1 : 1) : 0
                 root.pendingStep = 0
                 root.shown = true
-                if (root.pendingAccept) root.accept()   // Alt was let go before the list arrived
+                // Pass listReady=true: lister.running can still be true inside onStreamFinished.
+                if (root.pendingAccept) root.accept(true)
             }
         }
     }
@@ -128,7 +144,7 @@ ShellRoot {
                 else if (event.key === Qt.Key_Backtab) root.step(-1)
                 else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Right) root.step(1)
                 else if (event.key === Qt.Key_Left) root.step(-1)
-                else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.accept()
+                else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) root.accept()
                 event.accepted = true
             }
         }
