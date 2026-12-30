@@ -26,7 +26,7 @@ Kit lấy SekaiPop từ repo gốc, áp bản vá, rồi cài thêm preset, icon
 
 ```bash
 sudo pacman -S --needed git
-git clone --depth=1 https://github.com/khang-ngo4444/sekaipop-kit ~/sekaipop-kit
+git clone --depth=1 https://github.com/3HoTuan3/sekaipop-kit ~/sekaipop-kit
 cd ~/sekaipop-kit
 ./install.sh
 ```
@@ -35,7 +35,7 @@ cd ~/sekaipop-kit
 
 ```bash
 sudo dnf install git
-git clone --depth=1 https://github.com/khang-ngo4444/sekaipop-kit ~/sekaipop-kit
+git clone --depth=1 https://github.com/3HoTuan3/sekaipop-kit ~/sekaipop-kit
 cd ~/sekaipop-kit
 ./install.sh
 ```
@@ -51,6 +51,12 @@ Cài xong, khởi động lại và chọn phiên **Hyprland** ở màn hình đ
 - **Bar và Overview:** không còn chồng chữ khi thiếu chỗ.
 - **Thêm:** 11 preset, Alt+Tab kiểu Windows, 12 màn hình đăng nhập.
 - **Bỏ:** equalizer Sekai Pad.
+- **Popup pin:** một danh sách cho tai nghe Bluetooth, chuột, bàn phím không dây và DAC/AMP USB (bấm để đổi đầu ra).
+- **Acer Predator / Nitro:** nhiệt độ, tốc độ quạt, chế độ máy, giới hạn sạc (xem dưới).
+- **Chuông:** mở điện thoại thẳng vào thông báo.
+- **Điện thoại:** vuốt hoặc lăn chuột để chuyển giữa bảng điều khiển và danh sách app.
+- **Cửa sổ:** nút phóng to dùng được, thanh bar tự ẩn khi phóng to, bỏ nút thu nhỏ.
+- **Thời tiết:** tùy chọn dùng vị trí máy.
 
 Toàn bộ thay đổi nằm trong [`patches/sekaipop.patch`](patches/sekaipop.patch), dựa trên commit [`eb0b04b`](https://github.com/Blapples/SekaiPop/commit/eb0b04b73c57ebe7717b941855e791ef2413421c).
 
@@ -76,6 +82,33 @@ sudo systemctl enable sddm
 
 **Thêm phím tắt riêng:** sửa `~/.config/hypr/custom/keybinds.lua`. Lần cài sau sẽ thay file này, bản cũ nằm trong thư mục sao lưu.
 
+## Acer Predator / Nitro
+
+```bash
+sudo bash ~/.local/share/sekai-predator/install.sh
+```
+
+Script tải [Linuwu-Sense](https://github.com/0x7375646F/Linuwu-Sense) ở một commit cố định, kiểm tra driver có ghi tên máy bạn không, rồi cài qua DKMS. Máy không được hỗ trợ thì script dừng, không đổi driver.
+
+> [!WARNING]
+> Đây là module kernel của bên thứ ba, **thay** driver `acer_wmi`. Nếu module không nạp được (ví dụ sau khi cập nhật kernel), máy tự quay về `acer_wmi` khi khởi động. Gỡ hẳn: `sudo bash ~/.local/share/sekai-predator/uninstall.sh`.
+
+Mới thử trên **Predator PHN16-71, Fedora 44**. Các máy khác và Arch chưa được thử.
+
+## Chuột, bàn phím không dây
+
+Đọc được pin qua đầu thu CompX (USB vendor `373b`) và ROYUAN (`3151`), theo giao thức trong [perikit](https://github.com/hasiiib/perikit). `install.sh` cấp quyền đọc cho tài khoản đang đăng nhập.
+
+## Dual boot: tai nghe Bluetooth phải ghép lại
+
+Ghép trên Linux, rồi ghép lại trong Windows, về Linux chạy:
+
+```bash
+sudo python3 -I ~/.local/share/sekai-btsync/bt-sync.py
+```
+
+Cần thư viện Python của `hivex` (Fedora: `python3-hivex`, Arch: `hivex`).
+
 ## Lỗi thường gặp
 
 - **Đăng nhập vào chỉ thấy màn hình trống:** kiểm tra đã chọn phiên Hyprland thường, rồi xem `qs -c sekaipop log`.
@@ -84,7 +117,7 @@ sudo systemctl enable sddm
 - **Fedora, màn hình đăng nhập động không chạy video:** cài `ffmpeg` từ [RPM Fusion](https://rpmfusion.org/Configuration), hoặc chọn theme tĩnh.
 - **Fedora, không hiện số gói cần cập nhật:** SekaiPop chỉ đếm được gói của Arch.
 
-Lỗi khác xin báo ở [Issues](https://github.com/khang-ngo4444/sekaipop-kit/issues) của repo này, không báo cho tác giả SekaiPop.
+Lỗi khác xin báo ở [Issues](https://github.com/3HoTuan3/sekaipop-kit/issues) của repo này, không báo cho tác giả SekaiPop.
 
 ## Khôi phục
 

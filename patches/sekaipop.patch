@@ -22,6 +22,21 @@ index fbba426..3a81dcc 100644
  shell("SUPER + G", "gamemode toggle", "Toggle game mode")
  shell("SUPER + SHIFT + E", "desktopedit toggle", "Edit desktop")
  shell("SUPER + SHIFT + F", "focus toggle", "Toggle focus mode")
+diff --git a/hypr/hyprland/rules.lua b/hypr/hyprland/rules.lua
+index 61d53de..08228c9 100644
+--- a/hypr/hyprland/rules.lua
++++ b/hypr/hyprland/rules.lua
+@@ -59,8 +59,8 @@ hl.window_rule({match = {class = "^(plasma-changeicons)$" }, move = {999999, 999
+ hl.window_rule({match = {title = "^(Copying — Dolphin)$" }, move = {40, 80}})
+ 
+ -- Tiling
+--- Ignore app maximize requests so restored window states do not override tiling.
+-hl.window_rule({match = {class = ".*" }, suppress_event = "maximize"})
++-- App maximize requests are honoured: the maximize button fills the screen and the bar
++-- hides itself (modules/sekai/bar/Bar.qml, maximizedUp).
+ hl.window_rule({match = {class = "^dev\\.warp\\.Warp$" }, tile = true})
+ 
+ -- Picture-in-Picture
 diff --git a/sekaipop/modules/common/PadPalette.qml b/sekaipop/modules/common/PadPalette.qml
 deleted file mode 100644
 index bac712f..0000000
@@ -246,6 +261,33 @@ index aa13f10..33de30f 100644
      { id: "gamemode", group: "Shell", name: "Toggle game mode", call: "gamemode toggle" },
      { id: "desktopedit", group: "Shell", name: "Edit desktop", call: "desktopedit toggle" },
      { id: "focus", group: "Shell", name: "Toggle focus mode", call: "focus toggle" },
+diff --git a/sekaipop/modules/common/functions/OpenMeteo.js b/sekaipop/modules/common/functions/OpenMeteo.js
+index 82c9dcb..9cf7284 100644
+--- a/sekaipop/modules/common/functions/OpenMeteo.js
++++ b/sekaipop/modules/common/functions/OpenMeteo.js
+@@ -28,7 +28,7 @@ function pad(n) {
+ //   ""                      -> { kind: "auto" }
+ //   "Majayjay"              -> { kind: "name", name: "Majayjay", qualifier: "" }
+ //   "Springfield, Illinois" -> { kind: "name", name: "Springfield", qualifier: "Illinois" }
+-//   "14.15, 121.47"         -> { kind: "coords", lat: 14.15, lon: 121.47 }
++//   "14.15, 121.47"         -> { kind: "coords", lat: 14.15, lon: 121.47 }   (optional ", Name" after the numbers is the label)
+ function parseQuery(text) {
+     var s = String(text === undefined || text === null ? "" : text).trim();
+     // wttr.in's "~Place" marker means nothing here.
+@@ -36,11 +36,11 @@ function parseQuery(text) {
+         s = s.slice(1).trim();
+     if (s === "")
+         return { kind: "auto" };
+-    var m = /^(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(s);
++    var m = /^(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)(?:\s*[,;]\s*(\D.*))?$/.exec(s);
+     if (m) {
+         var lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+         if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180)
+-            return { kind: "coords", lat: lat, lon: lon };
++            return { kind: "coords", lat: lat, lon: lon, name: m[3] || "" };
+     }
+     var cut = s.indexOf(",");
+     if (cut < 0)
 diff --git a/sekaipop/modules/common/functions/QuickTiles.js b/sekaipop/modules/common/functions/QuickTiles.js
 index 993e2f0..fd5b477 100644
 --- a/sekaipop/modules/common/functions/QuickTiles.js
@@ -573,7 +615,7 @@ index 0000000..47ce3f1
 +    }
 +}
 diff --git a/sekaipop/modules/sekai/bar/Bar.qml b/sekaipop/modules/sekai/bar/Bar.qml
-index c26cd13..c731631 100644
+index c26cd13..ce465f0 100644
 --- a/sekaipop/modules/sekai/bar/Bar.qml
 +++ b/sekaipop/modules/sekai/bar/Bar.qml
 @@ -6,7 +6,6 @@ import qs.services
@@ -625,7 +667,25 @@ index c26cd13..c731631 100644
          ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
      // Transparent style: the pills sit straight on the wallpaper, so the space
      // under (or beside) them should be small. Two things are taken off what the
-@@ -200,7 +180,7 @@ PanelWindow {
+@@ -196,11 +176,24 @@ PanelWindow {
+     // Settings -> Bar -> Auto-hide ("bar.hideMode": off | auto). The bar slides off its
+     // edge and comes back while the pointer is on the edge or on the bar, while one of its
+     // popups is open, in Edit Desktop, and for a moment on `ipc call bar peek`.
+-    readonly property bool autoHide: SettingsService.get("bar.hideMode") === "auto"
++    // Also while this monitor's workspace has a maximized window: the window gets the whole
++    // screen and the bar comes back when the pointer touches its edge.
++    readonly property var hyprMonitor: win.screen ? Hyprland.monitorFor(win.screen) : null
++    readonly property bool maximizedUp: !!(hyprMonitor && hyprMonitor.activeWorkspace
++        && hyprMonitor.activeWorkspace.lastIpcObject
++        && hyprMonitor.activeWorkspace.lastIpcObject.hasfullscreen)
++    Connections {
++        target: Hyprland
++        function onRawEvent(event) {
++            if (["fullscreen", "closewindow", "movewindow", "workspace"].indexOf(event.name) !== -1)
++                Hyprland.refreshWorkspaces()
++        }
++    }
++    readonly property bool autoHide: SettingsService.get("bar.hideMode") === "auto" || maximizedUp
      property bool hoverWin: false
      readonly property bool popupOpen: win.trayOpen || trayPopups.showing || win.batteryPopupOpen
          || win.utilPopupOpen || win.resourcePopupOpen || win.calendarPopupOpen || win.weatherPopupOpen
@@ -634,7 +694,7 @@ index c26cd13..c731631 100644
      readonly property bool revealed: !win.autoHide || win.editing || win.hoverWin || win.popupOpen
          || hideGrace.running || peekHold.running
      // How deep the line on the edge is, real pixels.
-@@ -256,7 +236,6 @@ PanelWindow {
+@@ -256,7 +249,6 @@ PanelWindow {
                  win.calendarPopupOpen = false
                  win.weatherPopupOpen = false
                  win.mediaPopupOpen = false
@@ -642,7 +702,7 @@ index c26cd13..c731631 100644
                  win.discordPopupOpen = false
                  win.pluginPopup = ""
          }
-@@ -275,7 +254,6 @@ PanelWindow {
+@@ -275,7 +267,6 @@ PanelWindow {
                  win.calendarPopupOpen = false
                  win.weatherPopupOpen = false
                  win.mediaPopupOpen = false
@@ -650,7 +710,7 @@ index c26cd13..c731631 100644
                  win.discordPopupOpen = false
                  win.pluginPopup = ""
          }
-@@ -391,7 +369,6 @@ PanelWindow {
+@@ -391,7 +382,6 @@ PanelWindow {
      property bool calendarPopupOpen: false
      property bool weatherPopupOpen: false
      property bool mediaPopupOpen: false
@@ -658,7 +718,7 @@ index c26cd13..c731631 100644
      property bool discordPopupOpen: false
      // The utility keys' flyout (UtilPopup.qml), for a short standing bar.
      property bool utilPopupOpen: false
-@@ -409,7 +386,6 @@ PanelWindow {
+@@ -409,7 +399,6 @@ PanelWindow {
          if (!e || !e.st.plugin.files.popup)
              return
          const opening = win.pluginPopup !== key
@@ -666,7 +726,7 @@ index c26cd13..c731631 100644
          mediaPopupOpen = false
          discordPopupOpen = false
          batteryPopupOpen = false
-@@ -441,11 +417,6 @@ PanelWindow {
+@@ -441,11 +430,6 @@ PanelWindow {
      }
  
      function toggleMediaPopup() {
@@ -678,7 +738,7 @@ index c26cd13..c731631 100644
          batteryPopupOpen = false
          utilPopupOpen = false
          resourcePopupOpen = false
-@@ -456,44 +427,8 @@ PanelWindow {
+@@ -456,44 +440,8 @@ PanelWindow {
          mediaPopupOpen = !mediaPopupOpen
      }
  
@@ -723,7 +783,7 @@ index c26cd13..c731631 100644
          mediaPopupOpen = false
          batteryPopupOpen = false
          utilPopupOpen = false
-@@ -514,7 +449,6 @@ PanelWindow {
+@@ -514,7 +462,6 @@ PanelWindow {
      }
  
      function toggleBatteryPopup() {
@@ -731,7 +791,7 @@ index c26cd13..c731631 100644
          mediaPopupOpen = false
          discordPopupOpen = false
          resourcePopupOpen = false
-@@ -525,7 +459,6 @@ PanelWindow {
+@@ -525,7 +472,6 @@ PanelWindow {
          batteryPopupOpen = !batteryPopupOpen
      }
      function toggleResourcePopup() {
@@ -739,7 +799,7 @@ index c26cd13..c731631 100644
          mediaPopupOpen = false
          discordPopupOpen = false
          batteryPopupOpen = false
-@@ -536,7 +469,6 @@ PanelWindow {
+@@ -536,7 +482,6 @@ PanelWindow {
          resourcePopupOpen = !resourcePopupOpen
      }
      function toggleCalendarPopup() {
@@ -747,7 +807,7 @@ index c26cd13..c731631 100644
          mediaPopupOpen = false
          discordPopupOpen = false
          batteryPopupOpen = false
-@@ -547,7 +479,6 @@ PanelWindow {
+@@ -547,7 +492,6 @@ PanelWindow {
          calendarPopupOpen = !calendarPopupOpen
      }
      function toggleWeatherPopup() {
@@ -755,7 +815,7 @@ index c26cd13..c731631 100644
          mediaPopupOpen = false
          discordPopupOpen = false
          batteryPopupOpen = false
-@@ -559,7 +490,6 @@ PanelWindow {
+@@ -559,7 +503,6 @@ PanelWindow {
      }
      // The tools key of a short standing bar (Status_Bar `utilFlyout`).
      function toggleUtilPopup() {
@@ -763,7 +823,7 @@ index c26cd13..c731631 100644
          mediaPopupOpen = false
          discordPopupOpen = false
          batteryPopupOpen = false
-@@ -589,31 +519,6 @@ PanelWindow {
+@@ -589,31 +532,6 @@ PanelWindow {
              anchorItem: statusBar.mediaToggle
              source: mediaSource
              onCloseRequested: win.mediaPopupOpen = false
@@ -795,7 +855,16 @@ index c26cd13..c731631 100644
          }
      }
  
-@@ -1059,6 +964,12 @@ PanelWindow {
+@@ -1023,7 +941,7 @@ PanelWindow {
+                 onMediaNextRequested: mediaSource.next()
+                 onMediaPreviousRequested: mediaSource.previous()
+ 
+-                onNotificationsToggleRequested: win.quickPanel.toggleOn(win.screen)
++                onNotificationsToggleRequested: win.quickPanel.toggleNotificationsOn(win.screen)
+ 
+                 cpuPercent: resourceSource.cpuPercent
+                 memPercent: resourceSource.memPercent
+@@ -1059,6 +977,12 @@ PanelWindow {
                  statusSpeakerState: StatusIconsService.speakerState
                  statusDetail: StatusIconsService.detail
                  onStatusClicked: win.quickPanel.toggleOn(win.screen)
@@ -808,7 +877,7 @@ index c26cd13..c731631 100644
  
                  keyboardLayoutCode: KeyboardLayoutService.code
                  onKeyboardLayoutClicked: KeyboardLayoutService.cycle()
-@@ -1125,26 +1036,11 @@ PanelWindow {
+@@ -1125,26 +1049,11 @@ PanelWindow {
                  windowTitle: win.focusedWindow?.title ?? ""
                  windowIcon: win.windowIconSource
  
@@ -840,7 +909,7 @@ index c26cd13..c731631 100644
                  onWorkspaceRequested: workspace => {
                      if (NiriWorkspaces.running) {
                          NiriWorkspaces.focus(win.screen.name, workspace)
-@@ -1152,14 +1048,13 @@ PanelWindow {
+@@ -1152,14 +1061,13 @@ PanelWindow {
                      }
  
                      if (win.monitor && !win.monitor.focused) {
@@ -860,6 +929,167 @@ index c26cd13..c731631 100644
                  }
              }
          }
+diff --git a/sekaipop/modules/sekai/bar/BatteryPopup.qml b/sekaipop/modules/sekai/bar/BatteryPopup.qml
+index 0df3121..7ec1017 100644
+--- a/sekaipop/modules/sekai/bar/BatteryPopup.qml
++++ b/sekaipop/modules/sekai/bar/BatteryPopup.qml
+@@ -1,4 +1,5 @@
+ import Quickshell.Services.UPower
++import Quickshell.Services.Pipewire
+ import QtQuick
+ import "BatteryMath.js" as BM
+ import "BtDevices.js" as BD
+@@ -65,6 +66,33 @@ SekaiPopup {
+     // dialog use for low (there is no theme token for it).
+     readonly property color lowTone: "#e0575b"
+ 
++    // ===== one list for everything plugged or paired =====
++    // Bluetooth devices, the 2.4 GHz mouse / keyboard (SensePanel reads their receivers), and
++    // USB audio (DAC / amp). A row that can play sound switches the output when clicked.
++    readonly property var sinks: Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio !== null)
++    readonly property var deviceRows: {
++        const rows = []
++        let externalAudio = false
++        for (const d of root.btRows) {
++            const id = String(d.address).replace(/:/g, "_")
++            const sink = root.sinks.find(n => n.name.indexOf(id) !== -1) || null
++            externalAudio = externalAudio || sink !== null
++            rows.push({ name: d.name, icon: d.icon, battery: d.battery, note: "", sink: sink })
++        }
++        for (const d of sense.dongles)
++            rows.push({ name: d.name, icon: d.icon, battery: d.battery,
++                        note: d.charging ? "Đang sạc" : (d.stale ? "Đang ngủ, số đo lần cuối" : ""), sink: null })
++        for (const n of root.sinks.filter(n => n.name.indexOf("alsa_output.usb") === 0)) {
++            externalAudio = true
++            rows.push({ name: n.description || n.name, icon: "headphones", battery: -1, note: "", sink: n })
++        }
++        // the way back to the laptop's own speakers
++        if (externalAudio)
++            for (const n of root.sinks.filter(n => n.name.indexOf("alsa_output.pci") === 0 && n.name.indexOf("hdmi") === -1))
++                rows.push({ name: "Loa máy", icon: "volume_up", battery: -1, note: "", sink: n })
++        return rows
++    }
++
+     // Open by itself while a device is connected; the Bluetooth key overrides
+     // that until a device that wasn't there before connects (BD.arrived).
+     property bool devicesManuallyToggled: false
+@@ -72,7 +100,7 @@ SekaiPopup {
+     property var btSeen: []
+     readonly property bool devicesOpen: root.devicesManuallyToggled
+         ? root.manualDevicesOpen
+-        : root.btRows.length > 0
++        : root.deviceRows.length > 0
+ 
+     onBtRowsChanged: {
+         const now = BD.addresses(root.btRows)
+@@ -120,8 +148,8 @@ SekaiPopup {
+     readonly property int pad: 16
+     readonly property int innerW: 304
+ 
+-    contentWidth: root.innerW + 2 * root.pad
+-    contentHeight: stack.implicitHeight + 2 * root.pad - 2
++    contentWidth: sense.acer ? 2 * root.innerW + 3 * root.pad : root.innerW + 2 * root.pad
++    contentHeight: Math.max(stack.implicitHeight, sense.acer ? sense.implicitHeight : 0) + 2 * root.pad - 2
+ 
+     // ===== the open / charging choreography =====
+     property real fillWave: 1
+@@ -193,6 +221,15 @@ SekaiPopup {
+     // The ink on the plate: dark, except on the red MISS plate.
+     readonly property color plateInk: root.tierIdx === 5 ? mt.textWhite : mt.colBorder
+ 
++    SensePanel {
++        id: sense
++        visible: sense.acer
++        x: 2 * root.pad + root.innerW
++        y: root.pad - 2
++        width: root.innerW
++        active: root.open
++    }
++
+     Column {
+         id: stack
+         x: root.pad
+@@ -747,7 +784,7 @@ SekaiPopup {
+                 }
+ 
+                 Text {
+-                    visible: root.btRows.length === 0
++                    visible: root.deviceRows.length === 0
+                     width: parent.width
+                     // Not "Bluetooth is off": QuickSource only reads that while the
+                     // Quick Panel is up, so here it could be stale.
+@@ -760,7 +797,7 @@ SekaiPopup {
+                 }
+ 
+                 Repeater {
+-                    model: root.btRows
++                    model: root.deviceRows
+ 
+                     delegate: Rectangle {
+                         id: devRow
+@@ -768,15 +805,27 @@ SekaiPopup {
+                         readonly property bool hasBattery: devRow.modelData.battery >= 0
+                         readonly property int pct: devRow.modelData.battery
+                         readonly property bool lowLevel: devRow.hasBattery && devRow.pct <= 20
++                        readonly property var sink: devRow.modelData.sink
++                        readonly property bool playing: devRow.sink !== null && Pipewire.defaultAudioSink !== null
++                                                        && Pipewire.defaultAudioSink.name === devRow.sink.name
++                        readonly property string sub: devRow.playing ? "♪ Đang phát ra đây"
++                            : (devRow.sink !== null && !devRow.hasBattery ? "Bấm để phát ra đây" : devRow.modelData.note)
+ 
+                         width: root.innerW
+-                        height: 44
++                        height: Math.max(44, devText.implicitHeight + 16)
+                         radius: 14
+                         color: mt.surfaceHover
+                         border.width: 3
+-                        border.color: mt.line
++                        border.color: devRow.playing ? mt.accentMint : mt.line
+                         antialiasing: true
+ 
++                        MouseArea {
++                            anchors.fill: parent
++                            enabled: devRow.sink !== null
++                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
++                            onClicked: Pipewire.preferredDefaultAudioSink = devRow.sink
++                        }
++
+                         MaterialIcon {
+                             id: devIcon
+                             x: 12
+@@ -789,6 +838,7 @@ SekaiPopup {
+                         }
+ 
+                         Column {
++                            id: devText
+                             anchors.verticalCenter: parent.verticalCenter
+                             x: devIcon.x + 20 + 10
+                             width: parent.width - x - 64
+@@ -826,8 +876,8 @@ SekaiPopup {
+                             }
+ 
+                             Text {
+-                                visible: !devRow.hasBattery
+-                                text: "No battery info"
++                                visible: devRow.sub !== "" || !devRow.hasBattery
++                                text: devRow.sub !== "" ? devRow.sub : "No battery info"
+                                 color: mt.inkSub
+                                 font.family: mt.fontFamily
+                                 font.pixelSize: 10
+@@ -853,11 +903,13 @@ SekaiPopup {
+ 
+         // ===== power mode: one connected switch =====
+         SectionTab {
++            visible: modes.visible
+             text: "Power mode"
+         }
+ 
+         Rectangle {
+             id: modes
++            visible: sense.st.profileWritable !== true
+             width: root.innerW
+             height: 56
+             radius: 18
 diff --git a/sekaipop/modules/sekai/bar/DiscordPill.qml b/sekaipop/modules/sekai/bar/DiscordPill.qml
 index 004a466..abb7f32 100644
 --- a/sekaipop/modules/sekai/bar/DiscordPill.qml
@@ -978,6 +1208,167 @@ index 4ba72bf..e506832 100644
      property bool bare: false
      property alias bareContent: bareBody.data
  
+diff --git a/sekaipop/modules/sekai/bar/SensePanel.qml b/sekaipop/modules/sekai/bar/SensePanel.qml
+new file mode 100644
+index 0000000..3ac29bd
+--- /dev/null
++++ b/sekaipop/modules/sekai/bar/SensePanel.qml
+@@ -0,0 +1,155 @@
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import Quickshell.Services.UPower
++import qs.modules.common
++import qs.modules.common.widgets
++
++// The battery popup's second column: the wireless mouse / keyboard batteries and the
++// Predator controls (scripts/predator/sense.py). Polls only while the popup is open.
++Column {
++    id: root
++    readonly property var mt: Theme.of(QsWindow.window)
++    property bool active: false
++    property var st: ({ temps: {}, fans: {}, choices: [] })
++    property var dongles: []
++    property bool denied: false
++    property string limit: ""
++    // the sensor and control block is for Acer laptops; other machines only get the device list
++    readonly property bool acer: root.st.acer === true
++    spacing: 10
++
++    readonly property var script: ["python3", "-I", Quickshell.shellPath("scripts/predator/sense.py")]
++    readonly property var names: ({ "low-power": "Eco", "quiet": "Quiet", "balanced": "Balanced",
++                                    "balanced-performance": "Fast", "performance": "Turbo" })
++    // The Acer profile only moves the firmware; the system profile (tuned) moves the CPU with it.
++    // tuned writes the firmware profile too, so the chosen one goes in after it has finished.
++    property string wanted: ""
++    function setMode(value) {
++        root.wanted = value
++        PowerProfiles.profile = value === "low-power" || value === "quiet" ? PowerProfile.PowerSaver
++            : (value === "balanced" ? PowerProfile.Balanced : PowerProfile.Performance)
++        applyMode.restart()
++    }
++    Timer { id: applyMode; interval: 1500; onTriggered: root.send("profile", root.wanted) }
++    function send(what, value) {
++        setter.command = root.script.concat(["set", what, value])
++        setter.running = true
++    }
++
++    Process {
++        id: poll
++        command: root.script.concat(["status"])
++        stdout: StdioCollector { onStreamFinished: { try { root.st = JSON.parse(text) } catch (e) {} } }
++    }
++    Process {
++        id: periph
++        command: root.script.concat(["devices"])
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try { const d = JSON.parse(text); root.dongles = d.devices; root.denied = d.denied; root.limit = d.limit } catch (e) {}
++            }
++        }
++    }
++    Component.onCompleted: poll.running = true
++    Process { id: setter; onExited: { poll.running = true; periph.running = true } }
++    Timer { interval: 2000; repeat: true; triggeredOnStart: true; running: root.active; onTriggered: poll.running = true }
++    Timer { interval: 30000; repeat: true; triggeredOnStart: true; running: root.active; onTriggered: periph.running = true }
++
++    component Note: Text {
++        width: root.width
++        wrapMode: Text.Wrap
++        color: root.mt.inkSub
++        font.family: root.mt.fontFamily
++        font.pixelSize: 11
++        font.weight: Font.DemiBold
++        leftPadding: 4
++    }
++    component Line: Rectangle {
++        property string label
++        property string value
++        width: root.width
++        height: 34
++        radius: 12
++        color: root.mt.surfaceHover
++        border.width: 3
++        border.color: root.mt.line
++        Text {
++            x: 12; anchors.verticalCenter: parent.verticalCenter
++            text: parent.label; color: root.mt.ink
++            font.family: root.mt.fontFamily; font.pixelSize: 12; font.weight: Font.ExtraBold
++        }
++        Text {
++            anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
++            text: parent.value; color: root.mt.ink
++            font.family: root.mt.fontFamily; font.pixelSize: 13; font.weight: Font.ExtraBold
++        }
++    }
++    component Chips: Flow {
++        id: chips
++        property var options: []          // [{value, label}]
++        property string current
++        signal picked(string value)
++        width: root.width
++        spacing: 6
++        Repeater {
++            model: chips.options
++            delegate: Rectangle {
++                required property var modelData
++                readonly property bool on: modelData.value === chips.current
++                width: (chips.width - 6 * (Math.min(3, chips.options.length) - 1)) / Math.min(3, chips.options.length) - 0.5
++                height: 34
++                radius: 12
++                color: on ? root.mt.accentMint : root.mt.surfaceHover
++                border.width: 3
++                border.color: root.mt.line
++                Text {
++                    anchors.centerIn: parent
++                    text: modelData.label
++                    color: parent.on ? root.mt.colBorder : root.mt.ink
++                    font.family: root.mt.fontFamily; font.pixelSize: 11; font.weight: Font.ExtraBold
++                }
++                MouseArea {
++                    anchors.fill: parent
++                    cursorShape: Qt.PointingHandCursor
++                    onClicked: chips.picked(modelData.value)
++                }
++            }
++        }
++    }
++
++    SectionTab { text: String(root.st.model).indexOf("Nitro") === 0 ? "Nitro sense" : "Predator sense" }
++    Line {
++        label: "CPU"
++        value: (root.st.temps.cpu ?? "–") + "°C   " + (root.st.fans.cpu ?? "–") + " RPM"
++    }
++    Line {
++        label: "GPU"
++        value: (root.st.temps.gpu ?? "–") + "°C   " + (root.st.fans.gpu ?? "–") + " RPM"
++    }
++    Note { text: "Chế độ"; visible: root.st.profileWritable === true }
++    Chips {
++        visible: root.st.profileWritable === true
++        options: (root.st.choices || []).map(c => ({ value: c, label: root.names[c] || c }))
++        current: applyMode.running ? root.wanted : (root.st.profile || "")
++        onPicked: value => root.setMode(value)
++    }
++    Note { text: "Quạt" ; visible: root.st.controls === true }
++    Chips {
++        visible: root.st.controls === true
++        options: [{ value: "0", label: "Auto" }, { value: "50", label: "50%" }, { value: "75", label: "75%" },
++                  { value: "100", label: "Max" }]
++        current: (root.st.fan || "").split(",")[0]
++        onPicked: value => root.send("fan", value)
++    }
++    Chips {
++        visible: root.st.controls === true && root.limit !== ""
++        options: [{ value: "1", label: "Sạc tới 80%" }, { value: "0", label: "Sạc đầy" }]
++        current: root.limit
++        onPicked: value => root.send("limit", value)
++    }
++    Note {
++        visible: root.st.controls !== true
++        text: "Muốn chỉnh chế độ, quạt và giới hạn sạc: chạy trong terminal\nsudo bash ~/.local/share/sekai-predator/install.sh"
++    }
++}
 diff --git a/sekaipop/modules/sekai/bar/StatusPill.qml b/sekaipop/modules/sekai/bar/StatusPill.qml
 index e83f367..f1bd5bc 100644
 --- a/sekaipop/modules/sekai/bar/StatusPill.qml
@@ -3982,10 +4373,19 @@ index e743c18..0000000
 -    }
 -}
 diff --git a/sekaipop/modules/sekai/launcher/LauncherFace.qml b/sekaipop/modules/sekai/launcher/LauncherFace.qml
-index d78fb5f..9894a69 100644
+index d78fb5f..2efce01 100644
 --- a/sekaipop/modules/sekai/launcher/LauncherFace.qml
 +++ b/sekaipop/modules/sekai/launcher/LauncherFace.qml
-@@ -316,18 +316,20 @@ Item {
+@@ -72,6 +72,8 @@ Item {
+     signal appActivated(var app)
+     // Escape with nothing left to undo here: go back one screen.
+     signal closeRequested()
++    // Dragged down, as a phone's app drawer: back to the Quick screen.
++    signal homeSwiped()
+     // Ctrl+1..4 while typing: 1 Quick, 2 Apps, 3 Wallpapers, 4 Settings.
+     signal jumpRequested(int number)
+     // An extra was run or copied (an action, a command, a copied colour...): the phone
+@@ -316,18 +318,20 @@ Item {
          y: 36
          spacing: -7
  
@@ -4008,7 +4408,7 @@ index d78fb5f..9894a69 100644
              font.family: mt.fontFamily
              font.pixelSize: 20
          }
-@@ -365,7 +367,7 @@ Item {
+@@ -365,7 +369,7 @@ Item {
                  anchors.verticalCenter: parent.verticalCenter
              }
  
@@ -4017,7 +4417,7 @@ index d78fb5f..9894a69 100644
                  id: downText
  
                  anchors.right: downIcon.left
-@@ -373,6 +375,7 @@ Item {
+@@ -373,6 +377,7 @@ Item {
                  anchors.verticalCenter: parent.verticalCenter
                  text: face.formatRate(face.downloadBps)
                  color: face.inkRight
@@ -4025,7 +4425,7 @@ index d78fb5f..9894a69 100644
                  font.family: mt.fontFamily
                  font.pixelSize: 20
                  font.weight: Font.ExtraBold
-@@ -395,7 +398,7 @@ Item {
+@@ -395,7 +400,7 @@ Item {
                  anchors.verticalCenter: parent.verticalCenter
              }
  
@@ -4034,7 +4434,7 @@ index d78fb5f..9894a69 100644
                  id: upText
  
                  anchors.right: upIcon.left
-@@ -403,6 +406,7 @@ Item {
+@@ -403,6 +408,7 @@ Item {
                  anchors.verticalCenter: parent.verticalCenter
                  text: face.formatRate(face.uploadBps)
                  color: face.inkRight
@@ -4042,7 +4442,58 @@ index d78fb5f..9894a69 100644
                  font.family: mt.fontFamily
                  font.pixelSize: 20
              }
-@@ -601,15 +605,14 @@ Item {
+@@ -547,6 +553,50 @@ Item {
+     readonly property real gridBottom: Math.max(pageBottom, Math.min(1100, face.visibleReach))
+     readonly property real gridH: gridBottom - pageY
+ 
++    // A drag downwards goes home: from above the grid, or on it while it is at its top.
++    Item {
++        anchors.fill: parent
++        z: 1000
++        PointHandler {
++            property point from
++            property point to
++            property bool mayGo: false
++            onActiveChanged: {
++                if (active) {
++                    from = point.position
++                    to = point.position
++                    mayGo = from.y < face.pageY || drawerGrid.atYBeginning
++                    return
++                }
++                const down = to.y - from.y
++                if (mayGo && down > 110 && down > 2 * Math.abs(to.x - from.x))
++                    face.homeSwiped()
++            }
++            onPointChanged: if (active) to = point.position
++        }
++    }
++
++    // The wheel scrolled up above the grid (header, search box) goes back to Quick.
++    Item {
++        anchors.fill: parent
++        z: 1000
++        WheelHandler {
++            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
++            property real sum: 0
++            onWheel: event => {
++                if (event.y >= face.pageY) {
++                    sum = 0
++                    return
++                }
++                sum = Math.max(0, sum + event.angleDelta.y)
++                if (sum >= 100) {
++                    sum = 0
++                    face.homeSwiped()
++                }
++            }
++        }
++    }
++
+     // APPS
+     Item {
+         id: drawerPage
+@@ -601,15 +651,14 @@ Item {
              SekaiScrollBar {}
          }
  
@@ -4060,7 +4511,7 @@ index d78fb5f..9894a69 100644
              font.family: mt.fontFamily
              font.pixelSize: 24
              font.weight: Font.Bold
-@@ -759,7 +762,7 @@ Item {
+@@ -759,7 +808,7 @@ Item {
                  }
              }
  
@@ -4069,7 +4520,7 @@ index d78fb5f..9894a69 100644
                  id: nameText
  
                  x: 4
-@@ -779,8 +782,7 @@ Item {
+@@ -779,8 +828,7 @@ Item {
                  // goes white with a thin dark edge; on the plain screen it is the usual ink.
                  // On the cursor plate it is the dark ink the mint keys use, wallpaper or not.
                  color: tile.picked ? mt.colBorder : (face.lcdOn ? "#ffffff" : mt.pInk)
@@ -5110,7 +5561,7 @@ index 0000000..524f8fd
 +    }
 +}
 diff --git a/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml b/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml
-index cbc35d9..c00f1f2 100644
+index cbc35d9..45124eb 100644
 --- a/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml
 +++ b/sekaipop/modules/sekai/quickPanel/GammaBrightnessSlider.qml
 @@ -8,7 +8,7 @@ import qs.modules.sekai.phone
@@ -5142,6 +5593,110 @@ index cbc35d9..c00f1f2 100644
              color: root.ink
              font.family: mt.fontFamily
              font.pixelSize: 17
+@@ -115,66 +117,58 @@ Item {
+         }
+     }
+ 
+-    // ===== the one track =====
+-    Rectangle {
+-        id: track
+-        x: root.edge
+-        y: 42
+-        width: root.trackWidth
+-        height: 14
+-        radius: 7
++    // ===== the track: two outlined bars, each with a handle to drag =====
++    component Bar: Rectangle {
++        id: bar
++        property real value: 0          // 0-1
++        height: parent.height
++        radius: height / 2
+         color: mt.pSurfaceDivider
++        border.width: 2
++        border.color: root.ink
+         antialiasing: true
+ 
+-        // gamma's stretch
+         Rectangle {
+-            width: root.gammaWidth * Math.max(0, Math.min(1, root.shownGamma / 100))
++            width: Math.max(height, bar.width * bar.value)
+             height: parent.height
+-            radius: 7
++            radius: height / 2
++            color: root.ink
+             antialiasing: true
+-            gradient: Gradient {
+-                orientation: Gradient.Horizontal
+-                GradientStop { position: 0.0; color: mt.accentMint }
+-                GradientStop { position: 1.0; color: mt.accentCyan }
+-            }
+-            Behavior on width {
+-                enabled: !root.dragging
+-                NumberAnimation { duration: 150 }
+-            }
+         }
+-
+-        // brightness's stretch
+         Rectangle {
+-            x: root.gammaWidth
+-            width: root.brightnessWidth * Math.max(0, Math.min(1, root.shownBrightness / 100))
+-            height: parent.height
+-            radius: 7
++            width: 24
++            height: 24
++            radius: 12
++            x: Math.max(0, Math.min(bar.width - width, bar.width * bar.value - width / 2))
++            anchors.verticalCenter: parent.verticalCenter
++            color: mt.pSurface
++            border.width: 6
++            border.color: root.ink
+             antialiasing: true
+-            gradient: Gradient {
+-                orientation: Gradient.Horizontal
+-                GradientStop { position: 0.0; color: mt.accentMint }
+-                GradientStop { position: 1.0; color: mt.accentCyan }
+-            }
+-            Behavior on width {
+-                enabled: !root.dragging
+-                NumberAnimation { duration: 150 }
+-            }
+         }
++    }
+ 
+-        // where gamma ends and brightness begins
+-        Rectangle {
+-            x: root.gammaWidth - 1.5
+-            y: -3
+-            width: 3
+-            height: parent.height + 6
+-            radius: 1.5
+-            color: root.ink
+-            opacity: 0.55
+-            antialiasing: true
++    Item {
++        id: track
++        x: root.edge
++        y: 37
++        width: root.trackWidth
++        height: 16
++
++        Bar {
++            width: root.gammaWidth - 8
++            value: Math.max(0, Math.min(1, root.shownGamma / 100))
++        }
++        Bar {
++            x: root.gammaWidth + 8
++            width: root.brightnessWidth - 8
++            value: Math.max(0, Math.min(1, root.shownBrightness / 100))
+         }
+ 
+         MouseArea {
+             anchors.fill: parent
++            anchors.topMargin: -8
++            anchors.bottomMargin: -6
+             cursorShape: Qt.PointingHandCursor
+             preventStealing: true
+ 
 diff --git a/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml b/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml
 index 612ba59..196a43f 100644
 --- a/sekaipop/modules/sekai/quickPanel/NetworkDialog.qml
@@ -6251,10 +6806,55 @@ index c96bc1f..e127d16 100644
  
          // The dropdown chevron (groups only). Turns over when it's open.
 diff --git a/sekaipop/modules/sekai/quickPanel/QuickPanel.qml b/sekaipop/modules/sekai/quickPanel/QuickPanel.qml
-index 108166a..4b404fd 100644
+index 108166a..ddf68af 100644
 --- a/sekaipop/modules/sekai/quickPanel/QuickPanel.qml
 +++ b/sekaipop/modules/sekai/quickPanel/QuickPanel.qml
-@@ -1180,6 +1180,14 @@ Scope {
+@@ -447,8 +447,10 @@ Scope {
+     function openOn(screen, entry) {
+         stopRing()
+         // Opened from nothing: it starts on `entry`, with that as the floor.
+-        if (!open)
++        if (!open) {
++            panelFace.notificationsRaised = false
+             setRoute(PR.open(entry || "quick"))
++        }
+         if (settingsOpen) {
+             if (open && (!screen || screen === targetScreen)) {
+                 // The landscape phone is this very phone turned out of the
+@@ -765,6 +767,20 @@ Scope {
+             openOn(screen)
+     }
+ 
++    // The bar's bell: the phone with the notification sheet pulled up. Again closes it.
++    function toggleNotificationsOn(screen) {
++        const here = open && !settingsOpen && (!screen || screen === targetScreen)
++        if (here && faceScreen === "quick" && panelFace.notificationsRaised) {
++            close()
++            return
++        }
++        if (here)
++            homeNow()
++        else
++            openOn(screen)
++        panelFace.notificationsRaised = true
++    }
++
+     // ===== the phone's screens: going between them =====
+     function setRoute(state) {
+         phoneRoute = state
+@@ -1060,7 +1076,10 @@ Scope {
+     // faces cross-fade over routeK 0.3 .. 0.7, which that curve covers in about 40 ms, so
+     // one face just replaced the other. Now it is a bit longer and starts and ends softly,
+     // and the cross-fade lasts around 150 ms (the two faces' opacity ranges are below).
+-    property int routeMs: 200
++    property int routeMs: 380
++    // How far (design units) the two pages travel when they swap, about one visible screen
++    // of the phone: Apps pushes Quick up and out, and going back pulls it down again.
++    readonly property real routeSlide: 800
+     readonly property var routeCurve: [0.40, 0.0, 0.20, 1.0, 1.0, 1.0]
+ 
+     NumberAnimation {
+@@ -1180,6 +1199,14 @@ Scope {
        function keepAwake(): void {
              root.source.toggleKeepAwake()
          }
@@ -6269,7 +6869,7 @@ index 108166a..4b404fd 100644
      }
  
      // The one door: `phone` is the whole phone (see the header comment).
-@@ -1839,6 +1847,7 @@ Scope {
+@@ -1839,6 +1866,7 @@ Scope {
              bottom: true
          }
  
@@ -6277,7 +6877,7 @@ index 108166a..4b404fd 100644
          MouseArea {
              anchors.fill: parent
              acceptedButtons: Qt.AllButtons
-@@ -2091,6 +2100,7 @@ Scope {
+@@ -2091,6 +2119,7 @@ Scope {
          MouseArea {
              id: awayArea
              enabled: root.useCatcher
@@ -6285,7 +6885,21 @@ index 108166a..4b404fd 100644
              x: -20000
              y: -20000
              width: 40000
-@@ -2873,6 +2883,8 @@ Scope {
+@@ -2794,10 +2823,11 @@ Scope {
+ 
+                     QuickPanelFace {
+                         id: panelFace
++                        onAppsRequested: root.goApps("")
+ 
+                         // The Apps screen takes its place (a short vertical slide).
+-                        opacity: 1 - FM.smooth(0.0, 0.7, root.routeK)
+-                        y: -34 * root.routeK
++                        opacity: 1 - FM.smooth(0.25, 0.85, root.routeK)
++                        y: -root.routeSlide * root.routeK
+                         visible: opacity > 0.001
+                         enabled: root.faceScreen === "quick"
+                         // Same on-screen texel density the phone itself is
+@@ -2873,6 +2903,8 @@ Scope {
                          wifiManualScanning: root.source.wifiManualScanning
                          wifiConnectingSsid: root.source.wifiConnectingSsid
                          wifiConnectError: root.source.wifiConnectError
@@ -6294,7 +6908,7 @@ index 108166a..4b404fd 100644
                          bluetoothDevices: root.source.bluetoothDevices
                          bluetoothScanning: root.source.bluetoothScanning
                          bluetoothManualScanning: root.source.bluetoothManualScanning
-@@ -2972,7 +2984,7 @@ Scope {
+@@ -2972,7 +3004,7 @@ Scope {
                          onNetworkDialogOpenChanged: {
                              root.source.networkDialogOpen = networkDialogOpen
                              if (networkDialogOpen)
@@ -6303,7 +6917,7 @@ index 108166a..4b404fd 100644
                          }
                          onBluetoothDialogOpenChanged: {
                              root.source.bluetoothDialogOpen = bluetoothDialogOpen
-@@ -2985,8 +2997,10 @@ Scope {
+@@ -2985,8 +3017,10 @@ Scope {
                              panelFace.networkDialogOpen = false
                              root.close()
                          }
@@ -6316,8 +6930,21 @@ index 108166a..4b404fd 100644
                          onBluetoothScanRequested: root.source.scanBluetooth(true)
                          onBluetoothAdvancedRequested: {
                              root.source.openBluetoothSettings()
+@@ -3027,9 +3061,10 @@ Scope {
+                     // Quick screen slides away upward.
+                     LauncherFace {
+                         id: appsFace
++                        onHomeSwiped: root.homeNow()
+ 
+-                        opacity: FM.smooth(0.3, 1.0, root.routeK)
+-                        y: 34 * (1 - root.routeK)
++                        opacity: FM.smooth(0.15, 0.75, root.routeK)
++                        y: root.routeSlide * (1 - root.routeK)
+                         visible: opacity > 0.001
+                         enabled: root.faceScreen === "apps" && root.open
+ 
 diff --git a/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml b/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
-index 2d022cd..874f8a4 100644
+index 2d022cd..4b12844 100644
 --- a/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
 +++ b/sekaipop/modules/sekai/quickPanel/QuickPanelFace.qml
 @@ -26,8 +26,9 @@ import qs.modules.sekai.phone
@@ -6356,7 +6983,15 @@ index 2d022cd..874f8a4 100644
      signal bluetoothScanRequested()
      signal bluetoothAdvancedRequested()
      signal bluetoothConnectRequested(string address)
-@@ -349,7 +354,7 @@ Item {
+@@ -263,6 +268,7 @@ Item {
+         // "now" for the times on the cards; refreshed while the panel shows.
+     property double nowMs: Date.now()
+ 
++    signal appsRequested()
+     signal networkToggled()
+     signal bluetoothToggled()
+     signal microphoneToggled()
+@@ -349,7 +355,7 @@ Item {
      property var wallpaperFraming: null
      readonly property bool wallOn: face.wallpaperPath !== ""
      // How much of a card's own fill is kept over the wallpaper (1 = none of it shows).
@@ -6365,7 +7000,7 @@ index 2d022cd..874f8a4 100644
  
      LauncherLcd {
          id: wallLayer
-@@ -445,9 +450,30 @@ Item {
+@@ -445,9 +451,30 @@ Item {
      property bool bannerDarkRight: false
      readonly property bool bannerHasImage: bannerImage.status === Image.Ready
      readonly property color bannerInkLeft: bannerHasImage
@@ -6398,7 +7033,7 @@ index 2d022cd..874f8a4 100644
  
      // ===== banner =====
      Item {
-@@ -455,18 +481,7 @@ Item {
+@@ -455,18 +482,7 @@ Item {
          x: 26
          y: 26
          width: 602
@@ -6418,7 +7053,7 @@ index 2d022cd..874f8a4 100644
  
          // The picture, framed (PanelImages.framingFor: which part shows) and cropped
          // into the same shape. Decoded at 2x the size it is drawn: this lives for the
-@@ -577,43 +592,13 @@ Item {
+@@ -577,43 +593,13 @@ Item {
              visible: bannerImage.status === Image.Ready
          }
  
@@ -6463,7 +7098,7 @@ index 2d022cd..874f8a4 100644
              hoverEnabled: true
              cursorShape: Qt.PointingHandCursor
              onClicked: {
-@@ -744,7 +729,8 @@ Item {
+@@ -744,7 +730,8 @@ Item {
          y: 36
          spacing: -7
  
@@ -6473,7 +7108,7 @@ index 2d022cd..874f8a4 100644
              text: face.clockText
              color: face.bannerInkLeft
              font.family: mt.fontFamily
-@@ -753,7 +739,8 @@ Item {
+@@ -753,7 +740,8 @@ Item {
              font.styleName: mt.fontStyleBold
          }
  
@@ -6483,7 +7118,7 @@ index 2d022cd..874f8a4 100644
              text: face.dateText
              color: face.bannerInkLeft
              font.family: mt.fontFamily
-@@ -790,7 +777,8 @@ Item {
+@@ -790,7 +778,8 @@ Item {
                  anchors.right: parent.right
                  anchors.verticalCenter: parent.verticalCenter
              }
@@ -6493,7 +7128,7 @@ index 2d022cd..874f8a4 100644
                  id: downText
                  anchors.right: downIcon.left
                  anchors.rightMargin: 2
-@@ -817,7 +805,8 @@ Item {
+@@ -817,7 +806,8 @@ Item {
                  anchors.right: parent.right
                  anchors.verticalCenter: parent.verticalCenter
              }
@@ -6503,7 +7138,7 @@ index 2d022cd..874f8a4 100644
                  id: upText
                  anchors.right: upIcon.left
                  anchors.rightMargin: 2
-@@ -834,7 +823,7 @@ Item {
+@@ -834,7 +824,7 @@ Item {
      Item {
          id: avatar
          x: 67
@@ -6512,7 +7147,7 @@ index 2d022cd..874f8a4 100644
          width: 120
          height: 120
  
-@@ -1048,9 +1037,9 @@ Item {
+@@ -1048,9 +1038,9 @@ Item {
          }
      }
  
@@ -6524,7 +7159,7 @@ index 2d022cd..874f8a4 100644
          // (The header buttons start at x 329 beside it (there is no Power button
          // in the header any more: it is the phone's own side button), so this stops
          // at 321; a long name is cut with "...".)
-@@ -1058,8 +1047,7 @@ Item {
+@@ -1058,8 +1048,7 @@ Item {
          elide: Text.ElideRight
          text: face.userName + "@" + face.hostName
          color: face.wallOn ? "#ffffff" : mt.pInk
@@ -6534,7 +7169,7 @@ index 2d022cd..874f8a4 100644
          font.family: mt.fontFamily
          font.pixelSize: 20
      }
-@@ -1074,6 +1062,20 @@ Item {
+@@ -1074,6 +1063,20 @@ Item {
      readonly property real headerX: 329
      readonly property real headerPitch: 89
  
@@ -6555,7 +7190,7 @@ index 2d022cd..874f8a4 100644
      // The Power button (the phone's side button, PhoneBody.powerButton): one tap
      // opens the rail of pills beside the phone, another tap (or the scrim) closes
      // it. Opening it puts any dialog away.
-@@ -1093,9 +1095,12 @@ Item {
+@@ -1093,9 +1096,12 @@ Item {
          flatShadow: mt.quickFlat
          kind: "square"
          x: face.headerX
@@ -6569,7 +7204,7 @@ index 2d022cd..874f8a4 100644
          onClicked: face.settingsRequested()
      }
  
-@@ -1103,9 +1108,12 @@ Item {
+@@ -1103,9 +1109,12 @@ Item {
          flatShadow: mt.quickFlat
          kind: "square"
          x: face.headerX + face.headerPitch
@@ -6583,7 +7218,7 @@ index 2d022cd..874f8a4 100644
          onClicked: face.refreshRequested()
      }
  
-@@ -1113,16 +1121,19 @@ Item {
+@@ -1113,16 +1122,19 @@ Item {
          flatShadow: mt.quickFlat
          kind: "square"
          x: face.headerX + face.headerPitch * 2
@@ -6605,7 +7240,7 @@ index 2d022cd..874f8a4 100644
      property real tileExtra: tileLayout.height - QT.baseGridHeight
      Behavior on tileExtra {
          NumberAnimation {
-@@ -1157,8 +1168,8 @@ Item {
+@@ -1157,8 +1169,8 @@ Item {
          return QT.unitsOf(next) > QT.unitsOf(face.tiles[index].size)
      }
  
@@ -6616,7 +7251,7 @@ index 2d022cd..874f8a4 100644
      function canColumns(columns) {
          return QT.fits(face.tiles, columns)
      }
-@@ -1170,7 +1181,7 @@ Item {
+@@ -1170,7 +1182,7 @@ Item {
          let bestD = 1e12
          for (let i = 0; i < slots.length; i++) {
              const cx = 67 + slots[i].x + slots[i].w / 2
@@ -6625,7 +7260,7 @@ index 2d022cd..874f8a4 100644
              const d = (px - cx) * (px - cx) + (py - cy) * (py - cy)
              if (d < bestD) {
                  bestD = d
-@@ -1189,7 +1200,7 @@ Item {
+@@ -1189,7 +1201,7 @@ Item {
          case "keepAwake": return "Keep Awake"
          case "microphone": return "Microphone"
          case "speaker": return "Speaker"
@@ -6634,7 +7269,7 @@ index 2d022cd..874f8a4 100644
          case "nightLight": return "Night Light"
          case "gameMode": return "Game Mode"
          case "darkMode": return "Dark Mode"
-@@ -1231,8 +1242,8 @@ Item {
+@@ -1231,8 +1243,8 @@ Item {
          case "network": return face.networkDetail
          case "bluetooth": return face.bluetoothDetail
          case "keepAwake": return face.keepAwakeOn ? "ON" : "OFF"
@@ -6645,7 +7280,7 @@ index 2d022cd..874f8a4 100644
          case "notifications": return face.notificationsOn ? "ON" : "Muted"
          case "nightLight": return face.nightLightOn ? face.nightLightTemperature + "K"
                                                      : (face.nightLightAuto ? "AUTO" : "OFF")
-@@ -1324,6 +1335,11 @@ Item {
+@@ -1324,6 +1336,11 @@ Item {
          face.audioDialogKind = ""
      }
  
@@ -6657,7 +7292,7 @@ index 2d022cd..874f8a4 100644
      function tileRightClicked(id) {
          if (id === "network" && face.networkKind !== "ethernet") {
              face.closeDialogs()
-@@ -1345,7 +1361,7 @@ Item {
+@@ -1345,7 +1362,7 @@ Item {
  
      Rectangle {
          x: 40
@@ -6666,7 +7301,7 @@ index 2d022cd..874f8a4 100644
          width: 575
          height: 275 + face.tileExtra
          radius: 40
-@@ -1413,7 +1429,7 @@ Item {
+@@ -1413,7 +1430,7 @@ Item {
                  property: "slotY"
                  // The row's top, plus how far down in the row this button
                  // sits (centred against a taller neighbour, or level with it in 2D — see QT.pack).
@@ -6675,7 +7310,7 @@ index 2d022cd..874f8a4 100644
                  when: tile.placed && tile.slot !== undefined
              }
  
-@@ -1424,12 +1440,8 @@ Item {
+@@ -1424,12 +1441,8 @@ Item {
              x: dragging ? dragX : slotX
              y: dragging ? dragY : slotY
              z: dragging ? 20 : 0
@@ -6690,7 +7325,7 @@ index 2d022cd..874f8a4 100644
  
              opacity: placed ? 1 : 0
              visible: opacity > 0.01
-@@ -1459,32 +1471,9 @@ Item {
+@@ -1459,32 +1472,9 @@ Item {
                  }
              }
  
@@ -6723,7 +7358,7 @@ index 2d022cd..874f8a4 100644
                  // Wide (icon + name + status, e.g. the Wi-Fi network or the
                  // connected Bluetooth device) for the 2- and 3-column sizes,
                  // and also for a small button whose row got stretched in
-@@ -1495,14 +1484,36 @@ Item {
+@@ -1495,14 +1485,36 @@ Item {
                  roundWidth: tile.slotW
                  // Same reason as the slider above: a click while arranging
                  // doesn't flip Wi-Fi off.
@@ -6761,7 +7396,7 @@ index 2d022cd..874f8a4 100644
              }
  
              // Edit mode: press and drag to move. A press that never moves
-@@ -1619,7 +1630,7 @@ Item {
+@@ -1619,7 +1631,7 @@ Item {
          readonly property var dropSlot: shown ? face.tileLayout.slots[face.dropIndex] : null
          visible: shown
          x: 67 + (dropSlot ? dropSlot.x : 0) - 5
@@ -6770,7 +7405,7 @@ index 2d022cd..874f8a4 100644
          width: (dropSlot ? dropSlot.w : 0) + 10
          height: (dropSlot ? dropSlot.rowH : 75) + 8
          radius: 44
-@@ -1637,7 +1648,7 @@ Item {
+@@ -1637,7 +1649,7 @@ Item {
      // dialog for either.
      GammaBrightnessSlider {
          x: 67
@@ -6779,7 +7414,7 @@ index 2d022cd..874f8a4 100644
          sliderWidth: 514
          gamma: face.gamma
          brightness: face.brightness
-@@ -1645,6 +1656,10 @@ Item {
+@@ -1645,6 +1657,10 @@ Item {
          onBrightnessMoved: value => face.brightnessMoved(value)
      }
  
@@ -6790,7 +7425,7 @@ index 2d022cd..874f8a4 100644
      // ===== notifications =====
      Timer {
          interval: 20000
-@@ -1656,6 +1671,8 @@ Item {
+@@ -1656,6 +1672,8 @@ Item {
      onVisibleChanged: {
          if (visible)
              nowMs = Date.now()
@@ -6799,7 +7434,7 @@ index 2d022cd..874f8a4 100644
      }
  
      // The list shows this ListModel, kept in step with `notifications`
-@@ -1824,9 +1841,9 @@ Item {
+@@ -1824,9 +1842,9 @@ Item {
      // bottom corners (radius 74).
      Rectangle {
          x: 40 + (mt.quickFlat ? 0 : 5)
@@ -6811,7 +7446,7 @@ index 2d022cd..874f8a4 100644
          radius: 41
          color: mt.pLineShadow
          antialiasing: true
-@@ -1840,16 +1857,25 @@ Item {
+@@ -1840,16 +1858,25 @@ Item {
          // Rides down with the toggle card above it as button rows are
          // added; it keeps its bottom edge where it always was, so it
          // gets shorter by the same amount (the 18px gap holds).
@@ -6840,7 +7475,7 @@ index 2d022cd..874f8a4 100644
  
          // Nothing waiting: a quiet line in the card (emptyNote, below the list)
          // instead of a blank card (issue #41).
-@@ -1942,7 +1968,15 @@ Item {
+@@ -1942,7 +1969,15 @@ Item {
  
          // The real list. Text only: which app, when, a bold title, and a
          // line or two underneath.
@@ -6857,7 +7492,7 @@ index 2d022cd..874f8a4 100644
          ListView {
              id: list
              // Deliberately always visible (not tied to `empty`): hiding
-@@ -1963,7 +1997,7 @@ Item {
+@@ -1963,7 +1998,7 @@ Item {
              // under the edge with no empty band across the list. The room
              // the last card needs to come up clear of the edge is scroll
              // margin (bottomMargin below), not a shorter list.
@@ -6866,7 +7501,7 @@ index 2d022cd..874f8a4 100644
                                               face.visibleBottomLeft + face.visibleExtra
                                               - (notificationsCard.y + list.y)))
              // The extra height under the monitor edge (visibleExtra) is
-@@ -2035,7 +2069,7 @@ Item {
+@@ -2035,7 +2070,7 @@ Item {
  
                  readonly property bool group: groupCount > 1
                  readonly property bool open: group && face.expandedGroups[gid] === true
@@ -6875,7 +7510,7 @@ index 2d022cd..874f8a4 100644
  
                  width: 526
                  // Collapsed: the card (plus a sliver of the stack behind it
-@@ -2100,6 +2134,7 @@ Item {
+@@ -2100,6 +2135,7 @@ Item {
                      agoText: face.ago(row.time)
                      groupCount: row.groupCount
                      expanded: row.open
@@ -6883,7 +7518,7 @@ index 2d022cd..874f8a4 100644
                      blocked: notificationsCard.clearing
                      clearIndex: row.index
  
-@@ -2145,6 +2180,7 @@ Item {
+@@ -2145,6 +2181,7 @@ Item {
                              icon: modelData.icon
                              agoText: face.ago(modelData.time)
                              cardWidth: 512
@@ -6891,7 +7526,7 @@ index 2d022cd..874f8a4 100644
                              blocked: notificationsCard.clearing
                              onDismissed: face.notificationDismissed(modelData.key)
                              onActivated: face.notificationActivated(modelData.key)
-@@ -2402,55 +2438,36 @@ Item {
+@@ -2402,55 +2439,121 @@ Item {
          }
      }
  
@@ -6910,22 +7545,6 @@ index 2d022cd..874f8a4 100644
 -        color: tagArea.containsMouse && !notificationsCard.empty && !notificationsCard.clearing ? mt.accentMint : mt.pSurface
 -        border.width: 3
 -        border.color: mt.pLine
--
--        Behavior on color {
--            ColorAnimation {
--                duration: 120
--            }
--        }
--
--        Text {
--            anchors.centerIn: parent
--            text: face.editing ? "Add buttons"
--                : (tagArea.containsMouse && !notificationsCard.empty && !notificationsCard.clearing ? "Clear all" : "Notifications")
--            color: mt.pInk
--            font.family: mt.fontFamily
--            font.pixelSize: 20
--            font.weight: Font.ExtraBold
--            font.styleName: mt.fontStyleBold
 +    // The tag sitting on the card's top edge: a click pulls the sheet up or lets it down.
 +    // "Clear all" is a button of its own beside it; it used to be this same tag, which
 +    // turned from a title into a delete button under the pointer.
@@ -6934,27 +7553,17 @@ index 2d022cd..874f8a4 100644
 +        x: 62
 +        text: face.editing ? "Add buttons" : "Notifications"
 +        glyph: face.notificationsRaised ? "down" : "up"
-+        active: !face.editing && !notificationsCard.empty && !notificationsCard.clearing
++        active: !face.editing && (!notificationsCard.empty || face.notificationsRaised) && !notificationsCard.clearing
 +        onClicked: {
 +            face.notificationsRaised = !face.notificationsRaised
 +            if (!face.notificationsRaised)
 +                list.positionViewAtBeginning()
-         }
++        }
 +    }
  
--        MouseArea {
--            id: tagArea
--            anchors.fill: parent
--            hoverEnabled: true
--            enabled: !face.editing && !notificationsCard.empty && !notificationsCard.clearing
--            cursorShape: notificationsCard.empty ? Qt.ArrowCursor : Qt.PointingHandCursor
--            onClicked: {
--                // Cards slide themselves out first; clearAllTimer (see
--                // notificationsCard) does the real clear and closes the
--                // panel once they've actually finished.
--                notificationsCard.clearing = true
--                notificationsCard.clearAllTriggered()
--                clearAllTimer.restart()
+-        Behavior on color {
+-            ColorAnimation {
+-                duration: 120
 -            }
 +    SheetTag {
 +        y: notificationsCard.y - 22
@@ -6970,11 +7579,115 @@ index 2d022cd..874f8a4 100644
 +            notificationsCard.clearAllTriggered()
 +            clearAllTimer.restart()
          }
++    }
+ 
+-        Text {
+-            anchors.centerIn: parent
+-            text: face.editing ? "Add buttons"
+-                : (tagArea.containsMouse && !notificationsCard.empty && !notificationsCard.clearing ? "Clear all" : "Notifications")
++    // ===== to the Apps screen, as on a phone =====
++    // A small handle at the bottom edge (click it, or drag it up), and a drag upwards
++    // from anywhere above the notification card. Drags inside the card only scroll it.
++    Item {
++        id: appsHandle
++        visible: !face.editing
++        width: 260
++        height: 40
++        x: (face.width - width) / 2
++        y: Math.min(face.visibleBottomLeft, face.visibleBottomRight, 1170) - height - 4
++
++        Rectangle {
++            anchors.horizontalCenter: parent.horizontalCenter
++            anchors.bottom: parent.bottom
++            anchors.bottomMargin: 8
++            width: handleArea.containsMouse ? 170 : 140
++            height: 10
++            radius: 5
+             color: mt.pInk
+-            font.family: mt.fontFamily
+-            font.pixelSize: 20
+-            font.weight: Font.ExtraBold
+-            font.styleName: mt.fontStyleBold
++            border.width: 2
++            border.color: mt.pSurface
++            Behavior on width { NumberAnimation { duration: 120 } }
+         }
+-
+         MouseArea {
+-            id: tagArea
++            id: handleArea
+             anchors.fill: parent
+             hoverEnabled: true
+-            enabled: !face.editing && !notificationsCard.empty && !notificationsCard.clearing
+-            cursorShape: notificationsCard.empty ? Qt.ArrowCursor : Qt.PointingHandCursor
+-            onClicked: {
+-                // Cards slide themselves out first; clearAllTimer (see
+-                // notificationsCard) does the real clear and closes the
+-                // panel once they've actually finished.
+-                notificationsCard.clearing = true
+-                notificationsCard.clearAllTriggered()
+-                clearAllTimer.restart()
++            cursorShape: Qt.PointingHandCursor
++            // Only a plain click: a drag is the swipe watcher's below.
++            property point from
++            onPressed: mouse => from = Qt.point(mouse.x, mouse.y)
++            onReleased: mouse => {
++                if (Math.abs(mouse.y - from.y) < 10)
++                    face.appsRequested()
++            }
++        }
++    }
++
++    // The wheel on empty space: scrolling down goes to Apps. It sits BEHIND everything, so
++    // lists, sliders and keys that use the wheel keep it; the notification card is left out.
++    Item {
++        anchors.fill: parent
++        z: -1
++        WheelHandler {
++            enabled: !face.editing
++            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
++            property real sum: 0
++            onWheel: event => {
++                if (event.y > notificationsCard.y - 30 && event.y < appsHandle.y) {
++                    sum = 0
++                    return
++                }
++                sum = Math.min(0, sum + event.angleDelta.y)
++                if (sum <= -100) {
++                    sum = 0
++                    face.appsRequested()
++                }
+             }
+         }
 -        antialiasing: true
++    }
++
++    // Watches drags without taking them from whatever is underneath.
++    Item {
++        anchors.fill: parent
++        z: 1000
++        PointHandler {
++            id: swipe
++            enabled: !face.editing
++            property point from
++            property point to
++            onActiveChanged: {
++                if (active) {
++                    from = point.position
++                    to = point.position
++                    return
++                }
++                const up = from.y - to.y
++                const inCard = from.y > notificationsCard.y - 30 && from.y < appsHandle.y
++                if (!inCard && up > 110 && up > 2 * Math.abs(to.x - from.x))
++                    face.appsRequested()
++            }
++            onPointChanged: if (active) to = point.position
++        }
      }
  
      // ===== Wi-Fi / Bluetooth dialogs =====
-@@ -2462,11 +2479,16 @@ Item {
+@@ -2462,11 +2565,16 @@ Item {
          manualScanning: face.wifiManualScanning
          connectingSsid: face.wifiConnectingSsid
          errorText: face.wifiConnectError
@@ -6993,7 +7706,7 @@ index 2d022cd..874f8a4 100644
      }
  
      BluetoothDialog {
-@@ -2500,11 +2522,25 @@ Item {
+@@ -2500,11 +2608,25 @@ Item {
          deviceCaption: face.audioDialogShownKind === "microphone" ? "Input" : "Output"
          devices: face.audioDialogShownKind === "microphone" ? face.microphoneDevices : face.speakerDevices
          streams: face.audioDialogShownKind === "microphone" ? face.microphoneStreams : face.speakerStreams
@@ -7400,10 +8113,25 @@ index de8e372..abbfb84 100644
                  { who: "InioX · matugen", what: "Colours drawn from the wallpaper" },
                  { who: "CapnKitten · refact0r", what: "Material Discord and system24, the base of the Discord theme" },
 diff --git a/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml b/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
-index 07e3c44..7900a08 100644
+index 07e3c44..90c70e5 100644
 --- a/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
 +++ b/sekaipop/modules/sekai/settings/SettingsPageGeneral.qml
-@@ -377,11 +377,12 @@ SettingsPage {
+@@ -94,6 +94,14 @@ SettingsPage {
+             onCleared: SettingsService.set("weather.location", "")
+         }
+ 
++        SettingToggle {
++            icon: "my_location"
++            label: "Use my location"
++            detail: "Ask GeoClue where you are. If it is off by more than 5 km, the city above is used"
++            checked: SettingsService.flag("weather.useMyLocation")
++            onToggled: SettingsService.toggle("weather.useMyLocation")
++        }
++
+         SettingToggle {
+             icon: "air"
+             label: "Air quality"
+@@ -377,11 +385,12 @@ SettingsPage {
  
          SettingChoice {
              label: "Lockscreen style"
@@ -7418,7 +8146,7 @@ index 07e3c44..7900a08 100644
              ]
              onPicked: id => SettingsService.set("lock.style", id)
          }
-@@ -423,7 +424,7 @@ SettingsPage {
+@@ -423,7 +432,7 @@ SettingsPage {
              icon: "lyrics"
              label: "Lyrics on the lockscreen"
              detail: SettingsService.flag("lock.lyrics")
@@ -7427,7 +8155,7 @@ index 07e3c44..7900a08 100644
                  : "OFF"
              checked: SettingsService.flag("lock.lyrics")
              onToggled: SettingsService.toggle("lock.lyrics")
-@@ -440,7 +441,7 @@ SettingsPage {
+@@ -440,7 +449,7 @@ SettingsPage {
          SettingToggle {
              icon: "blur_on"
              label: "Blur lock wallpaper"
@@ -7436,7 +8164,7 @@ index 07e3c44..7900a08 100644
              checked: SettingsService.flag("lock.blur")
              onToggled: SettingsService.toggle("lock.blur")
          }
-@@ -448,7 +449,7 @@ SettingsPage {
+@@ -448,7 +457,7 @@ SettingsPage {
          SettingToggle {
              icon: "auto_awesome"
              label: "Lockscreen animations"
@@ -7445,7 +8173,7 @@ index 07e3c44..7900a08 100644
              checked: SettingsService.flag("lock.animations")
              onToggled: SettingsService.toggle("lock.animations")
          }
-@@ -561,6 +562,30 @@ SettingsPage {
+@@ -561,6 +570,30 @@ SettingsPage {
              ]
              onPicked: id => SettingsService.set("idle.sleepAction", id)
          }
@@ -8211,6 +8939,168 @@ index 86ae05f..0000000
 -        exit 1
 -        ;;
 -esac
+diff --git a/sekaipop/scripts/predator/sense.py b/sekaipop/scripts/predator/sense.py
+new file mode 100644
+index 0000000..0e00d75
+--- /dev/null
++++ b/sekaipop/scripts/predator/sense.py
+@@ -0,0 +1,156 @@
++#!/usr/bin/env python3
++"""Sensors and controls for the Predator, and the batteries of the 2.4 GHz dongles.
++
++  sense.py status             -> JSON: temperatures, fans, power profile, fan / charge settings
++  sense.py devices            -> JSON: mouse / keyboard batteries behind USB receivers
++  sense.py set profile NAME | fan PERCENT (0 = auto) | limit 0|1
++
++The two battery questions are read-only. Their format follows the open-source
++projects perikit and BatteryHub.
++"""
++import fcntl, glob, json, os, select, sys, time
++
++PROFILE = "/sys/firmware/acpi/platform_profile"
++DRIVER = "/sys/module/linuwu_sense/drivers/platform:acer-wmi/acer-wmi/"
++# Predator models get predator_sense, Nitro models nitro_sense
++SENSE = next((DRIVER + n for n in ("predator_sense", "nitro_sense") if os.path.isdir(DRIVER + n)),
++             DRIVER + "predator_sense")
++
++def read(path):
++    try:
++        with open(path) as f:
++            return f.read().strip()
++    except OSError:
++        return ""
++
++def status():
++    out = {"temps": {}, "fans": {}, "acer": read("/sys/class/dmi/id/sys_vendor") == "Acer",
++           "model": read("/sys/class/dmi/id/product_name")}
++    for h in glob.glob("/sys/class/hwmon/hwmon*"):
++        if read(h + "/name") == "acer":
++            for key, f in (("cpu", "temp1_input"), ("gpu", "temp2_input")):
++                v = read(f"{h}/{f}")
++                if v:
++                    out["temps"][key] = round(int(v) / 1000)
++            for key, f in (("cpu", "fan1_input"), ("gpu", "fan2_input")):
++                v = read(f"{h}/{f}")
++                if v:
++                    out["fans"][key] = int(v)
++    out["profile"] = read(PROFILE)
++    out["choices"] = read(PROFILE + "_choices").split()
++    out["profileWritable"] = os.access(PROFILE, os.W_OK)
++    out["module"] = os.path.isdir(SENSE)
++    out["fan"] = read(SENSE + "/fan_speed")            # "cpu,gpu", 0 = automatic
++    out["controls"] = os.access(SENSE + "/fan_speed", os.W_OK)
++    return out
++
++def set_value(what, value):
++    if what == "profile" and value in read(PROFILE + "_choices").split():
++        path, text = PROFILE, value
++    elif what == "fan" and value in ("0", "50", "75", "100"):   # nothing low enough to cook the machine
++        path, text = SENSE + "/fan_speed", f"{value},{value}"
++    elif what == "limit" and value in ("0", "1"):
++        path, text = SENSE + "/battery_limiter", value
++    else:
++        sys.exit("refused")
++    with open(path, "w") as f:
++        f.write(text)
++
++def hidraw(vendor, marker):
++    """hidraw nodes of this USB vendor whose report descriptor holds `marker`."""
++    for d in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
++        ident = read(d + "/device/uevent")
++        if f":0000{vendor:04X}:" not in ident:
++            continue
++        try:
++            with open(d + "/device/report_descriptor", "rb") as f:
++                if marker in f.read():
++                    yield "/dev/" + os.path.basename(d)
++        except OSError:
++            pass
++
++def mouse_battery(path):
++    """CompX receivers (VXE / ATK and friends): 17-byte report 8."""
++    fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
++    try:
++        def ask(command):
++            q = bytes([8, command]).ljust(16, b"\0")
++            os.write(fd, q + bytes([(0x55 - sum(q)) & 0xFF]))
++            end = time.monotonic() + 0.5
++            while time.monotonic() < end:
++                if select.select([fd], [], [], end - time.monotonic())[0]:
++                    r = os.read(fd, 64)
++                    if len(r) >= 17 and r[:2] == q[:2] and r[16] == (0x55 - sum(r[:16])) & 0xFF:
++                        return r
++            return None
++        online = ask(0x03)
++        if online is not None and not online[6]:
++            return None                                  # asleep or off
++        r = ask(0x04)
++        return (r[6], bool(r[7])) if r and r[6] <= 100 else None
++    finally:
++        os.close(fd)
++
++def keyboard_battery(path):
++    """ROYUAN receivers (vendor 3151): feature report, command F7."""
++    fd = os.open(path, os.O_RDWR)
++    try:
++        report = bytearray(64)
++        report[0] = 0xF7
++        report[7] = 0xFF - (sum(report[:7]) & 0xFF)
++        size = 65
++        fcntl.ioctl(fd, 0xC0004806 | size << 16, bytearray(b"\0") + report)      # HIDIOCSFEATURE
++        time.sleep(0.05)
++        buf = bytearray(size)
++        fcntl.ioctl(fd, 0xC0004807 | size << 16, buf)                            # HIDIOCGFEATURE
++        s = buf[1:]
++        valid = s[1] <= 100 and 1 <= s[6] <= 3 and all(s[i] < 2 for i in (0, 3, 5))
++        # s[3]: the keyboard is asleep or away, and s[1] is the last level the receiver heard
++        return (s[1], "asleep" if s[3] else False) if valid and s[6] & 1 and s[1] else None
++    finally:
++        os.close(fd)
++
++# last level heard from each receiver, so a sleeping mouse stays in the list
++CACHE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "sekai-dongles.json")
++
++def devices():
++    out, denied = [], False
++    try:
++        with open(CACHE) as f:
++            last = json.load(f)
++    except (OSError, ValueError):
++        last = {}
++    probes = (("Chuột không dây", "mouse", 0x373B, b"\x06\x02\xff", mouse_battery),
++              ("Bàn phím không dây", "keyboard", 0x3151, b"\x06\xff\xff\x09\x02", keyboard_battery))
++    for name, icon, vendor, marker, probe in probes:
++        seen = False
++        for path in hidraw(vendor, marker):
++            seen = True
++            if not os.access(path, os.R_OK | os.W_OK):
++                denied = True
++                continue
++            try:
++                got = probe(path)
++            except OSError:
++                continue
++            if got:
++                out.append({"name": name, "icon": icon, "battery": got[0], "charging": got[1] is True,
++                            "stale": got[1] == "asleep"})
++                last[icon] = got[0]
++                break
++        else:
++            if seen and icon in last:
++                out.append({"name": name, "icon": icon, "battery": last[icon], "charging": False, "stale": True})
++    try:
++        with open(CACHE, "w") as f:
++            json.dump(last, f)
++    except OSError:
++        pass
++    return {"devices": out, "denied": denied, "limit": read(SENSE + "/battery_limiter")}
++
++if __name__ == "__main__":
++    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
++    if cmd == "set":
++        set_value(sys.argv[2], sys.argv[3])
++    else:
++        print(json.dumps(devices() if cmd == "devices" else status()))
 diff --git a/sekaipop/scripts/system/idle-config.sh b/sekaipop/scripts/system/idle-config.sh
 index a6735a4..c080afe 100644
 --- a/sekaipop/scripts/system/idle-config.sh
@@ -8286,6 +9176,27 @@ index 6d17848..d961d96 100755
          ;;
      crop)
          png="$1"; x="$2"; y="$3"; w="$4"; h="$5"; scale="$6"; out="$7"
+diff --git a/sekaipop/scripts/weather/where-am-i.py b/sekaipop/scripts/weather/where-am-i.py
+new file mode 100644
+index 0000000..cff95e0
+--- /dev/null
++++ b/sekaipop/scripts/weather/where-am-i.py
+@@ -0,0 +1,15 @@
++#!/usr/bin/env python3
++# One location fix from GeoClue: prints "lat lon accuracy_in_metres".
++import subprocess, time
++import gi
++gi.require_version("Geoclue", "2.0")
++from gi.repository import Geoclue
++
++agent = subprocess.Popen(["/usr/libexec/geoclue-2.0/demos/agent"],
++                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++try:
++    time.sleep(0.5)
++    fix = Geoclue.Simple.new_sync("geoclue-demo-agent", Geoclue.AccuracyLevel.EXACT, None).get_location()
++    print(fix.props.latitude, fix.props.longitude, fix.props.accuracy)
++finally:
++    agent.terminate()
 diff --git a/sekaipop/services/DesktopPresetService.qml b/sekaipop/services/DesktopPresetService.qml
 index 7d5ecae..7c37972 100644
 --- a/sekaipop/services/DesktopPresetService.qml
@@ -9616,7 +10527,7 @@ index 7d692b9..4da827f 100644
          // take it down at once and open the picker once it is really gone.
          if (root.previewShown || Date.now() - root.previewHiddenAt < 450) {
 diff --git a/sekaipop/services/SettingsService.qml b/sekaipop/services/SettingsService.qml
-index c5de125..786bab6 100644
+index c5de125..dd98d09 100644
 --- a/sekaipop/services/SettingsService.qml
 +++ b/sekaipop/services/SettingsService.qml
 @@ -78,6 +78,8 @@ Singleton {
@@ -9645,7 +10556,15 @@ index c5de125..786bab6 100644
          // ===== System updates =====
          "updates.nudgeAt": 30,          // from this many updates the badge asks for attention
          "updates.aur": true,            // count AUR updates too (yay / paru, when installed)
-@@ -189,7 +192,8 @@ Singleton {
+@@ -156,6 +159,7 @@ Singleton {
+         "tray.scroll": true,            // the wheel over a tray icon is sent to the app
+         // ===== Weather =====
+         "weather.location": "",         // "" = a guess from your IP; else a city name ("Paris", "Springfield, Illinois") or lat,lon
++        "weather.useMyLocation": false, // ask GeoClue where this machine is (used only if accurate to 5 km)
+         "weather.view": "days",         // the popup's second row: days | hourly
+         "weather.air": true,            // fetch the air quality with the weather (the popup's tab, the card's air key); off = no request
+         // Air quality (fetched with the weather by WeatherSource.qml) is read for the place the weather found. These two are an
+@@ -189,7 +193,8 @@ Singleton {
          "overview.style": "board",
          // The film strip (Overview.qml): a vertical column of workspace cards.
          "overview.position": "center",  // which side of the screen it sits on: left | center | right
@@ -9727,6 +10646,91 @@ index d2aaa05..a410404 100644
      // On: the note analyzer (scripts/cava/sekai_analyzer.py, needs python3 + numpy)
      // is the audio tap and tells kick / snare / hat / bass / a held lead tone
      // apart. Off: plain cava bands, with the older band-based note guessing.
+diff --git a/sekaipop/services/WeatherSource.qml b/sekaipop/services/WeatherSource.qml
+index 64b45df..cd277d6 100644
+--- a/sekaipop/services/WeatherSource.qml
++++ b/sekaipop/services/WeatherSource.qml
+@@ -122,7 +122,7 @@ Scope {
+     // True while a request is in flight; failed is true when the last try
+     // didn't produce anything usable (the previous readings stay on show, unless
+     // the place itself was the problem).
+-    readonly property bool loading: geocode.running || ipLookup.running || fetch.running || airFetch.running
++    readonly property bool loading: geocode.running || ipLookup.running || myLookup.running || fetch.running || airFetch.running
+     property bool failed: false
+     property string problemText: ""
+     property double lastFetchMs: 0
+@@ -276,7 +276,10 @@ Scope {
+     }
+ 
+     // A new place: forget what the old one showed and look again.
+-    onLocationChanged: {
++    readonly property bool useMyLocation: SettingsService.flag("weather.useMyLocation")
++    onUseMyLocationChanged: root.restart()
++    onLocationChanged: root.restart()
++    function restart() {
+         root.clearReading()
+         airState.clear()
+         root.place = null
+@@ -288,6 +291,7 @@ Scope {
+             root.restartPending = true
+             geocode.running = false
+             ipLookup.running = false
++            myLookup.running = false
+             fetch.running = false
+             airFetch.running = false
+         } else {
+@@ -311,14 +315,23 @@ Scope {
+         const q = OM.parseQuery(root.location)
+         // The automatic place follows the machine (a laptop that travelled): ask again
+         // about once an hour. A typed place stays put until it is changed.
+-        if (q.kind === "auto" && root.place && Date.now() - root.placeMs > 60 * 60 * 1000)
++        if ((q.kind === "auto" || root.useMyLocation) && root.place && Date.now() - root.placeMs > 60 * 60 * 1000)
+             root.place = null
+         if (root.place) {
+             root.fetchAll()
+             return
+         }
++        if (root.useMyLocation)
++            myLookup.running = true
++        else
++            root.lookUpTyped()
++    }
++
++    // The place from the Location setting (also the fallback for "Use my location").
++    function lookUpTyped() {
++        const q = OM.parseQuery(root.location)
+         if (q.kind === "coords") {
+-            root.setPlace({ lat: q.lat, lon: q.lon, label: OM.coordLabel(q.lat, q.lon) })
++            root.setPlace({ lat: q.lat, lon: q.lon, label: q.name || OM.coordLabel(q.lat, q.lon) })
+         } else if (q.kind === "name") {
+             root.geocodeUrl = OM.geocodeUrl(q.name)
+             root.pendingQuery = q
+@@ -436,6 +449,25 @@ Scope {
+         }
+     }
+ 
++    // Step 1 ("Use my location"): GeoClue. A rough guess from the IP (tens of km off) is
++    // not used: the typed city is better than that.
++    Process {
++        id: myLookup
++        command: ["timeout", "25", "python3", "-I", Quickshell.shellPath("scripts/weather/where-am-i.py")]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                if (root.restartPending)
++                    return
++                const f = text.trim().split(" ").map(Number)
++                if (f.length === 3 && f.every(isFinite) && f[2] <= 5000)
++                    root.setPlace({ lat: f[0], lon: f[1], label: OM.coordLabel(f[0], f[1]) })
++                else
++                    root.lookUpTyped()
++            }
++        }
++        onExited: (code, status) => root.processEnded()
++    }
++
+     // Step 1 (nothing typed): the public IP -> a city.
+     Process {
+         id: ipLookup
 diff --git a/sekaipop/shaders/lock_ripple.frag b/sekaipop/shaders/lock_ripple.frag
 new file mode 100644
 index 0000000..36b99e3
@@ -9810,109 +10814,104 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..32a8e3bb77f6e59d2f5afe810794e5110ac00293
 GIT binary patch
 literal 5062
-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
-USdmvO<E?Fh>*q84Oq0z80B&DL#Q*>R
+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
 
 literal 0
 HcmV?d00001

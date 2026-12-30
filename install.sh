@@ -144,6 +144,36 @@ install_desktop() {
     put "$KIT/quickshell/alttab.qml" "$CONFIG/quickshell/alttab/shell.qml"
     put "$KIT/rofi/sekai-preset.rasi" "$CONFIG/rofi/sekai-preset.rasi"
     for file in "$KIT"/hypr/custom/*.lua; do put "$file" "$CONFIG/hypr/custom/${file##*/}"; done
+    # Hyprland has no minimise; the button only freezes Chromium apps, so take it away.
+    command -v gsettings >/dev/null && gsettings set org.gnome.desktop.wm.preferences button-layout 'icon:maximize,close' || true
+    for file in "$KIT"/predator/*.sh; do put "$file" "$DATA/sekai-predator/${file##*/}"; done
+    put "$KIT/tools/bt-sync.py" "$DATA/sekai-btsync/bt-sync.py"
+    install_apps
+    install_peripheral_rules
+}
+
+# Lets the logged-in user ask the mouse / keyboard receivers for their battery level.
+install_peripheral_rules() {
+    printf '%s\n' \
+        'SUBSYSTEM=="hidraw", ENV{ID_USB_VENDOR_ID}=="3151", ENV{ID_USB_INTERFACE_NUM}=="02", TAG+="uaccess"' \
+        'SUBSYSTEM=="hidraw", ENV{ID_USB_VENDOR_ID}=="373b", ENV{ID_USB_INTERFACE_NUM}=="01", TAG+="uaccess"' \
+        | sudo tee /etc/udev/rules.d/70-sekai-peripherals.rules >/dev/null \
+        && sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw \
+        || warn "Chưa cấp được quyền đọc pin chuột / bàn phím."
+}
+
+# The app manager reads dnf's history, so it is Fedora only.
+install_apps() {
+    [ "$distro" = fedora ] || return 0
+    put "$KIT/apps/appman.py" "$DATA/sekai-appman/appman.py"
+    mkdir -p "$DATA/applications"
+    printf '[Desktop Entry]\nType=Application\nName=Quản lý ứng dụng\nExec=python3 -I "%s"\nIcon=system-software-install\nCategories=System;\n' \
+        "$DATA/sekai-appman/appman.py" > "$DATA/applications/sekai-appman.desktop"
+    # GNOME Settings refuses to start outside GNOME unless told otherwise
+    local settings=/usr/share/applications/org.gnome.Settings.desktop
+    if [ -f "$settings" ]; then
+        sed 's|^Exec=|Exec=env XDG_CURRENT_DESKTOP=GNOME |' "$settings" > "$DATA/applications/org.gnome.Settings.desktop"
+    fi
 }
 
 install_login_screen() {
@@ -167,6 +197,9 @@ for program in Hyprland qs matugen; do
 done
 
 step "Xong"
+case "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)/$(cat /sys/class/dmi/id/product_name 2>/dev/null)" in
+    Acer/Predator\ *|Acer/Nitro\ *) echo "Máy Acer Predator/Nitro: chỉnh quạt, chế độ, sạc 80% bằng: sudo bash $DATA/sekai-predator/install.sh" ;;
+esac
 [ -d "$BACKUP" ] && echo "File cũ của bạn: $BACKUP"
 echo "Đăng xuất, chọn phiên 'Hyprland' (không phải uwsm) rồi đăng nhập lại."
 echo "Super+T: menu preset   Super+F9: ngẫu nhiên   Super+/: mọi phím tắt   sekai-sddm: đổi màn hình đăng nhập"

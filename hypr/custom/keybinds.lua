@@ -25,16 +25,20 @@ local function sw(cmd) hl.dispatch(hl.dsp.exec_cmd(SW .. cmd)) end
 hl.define_submap("alttab", function()
     hl.bind("ALT + Tab", function() sw("next") end)
     hl.bind("ALT + SHIFT + Tab", function() sw("prev") end)
-    -- Letting go of Alt = jump. ignore_mods: Hyprland compares the modifiers held when the
-    -- key went DOWN, and Alt was already down before this submap began.
-    local function done() sw("accept"); hl.dispatch(hl.dsp.submap("reset")) end
-    hl.bind("ALT + Alt_L", done, { release = true, ignore_mods = true })
-    hl.bind("ALT + Alt_R", done, { release = true, ignore_mods = true })
-    hl.bind("Alt_L", done, { release = true, ignore_mods = true })
-    hl.bind("Alt_R", done, { release = true, ignore_mods = true })
     hl.bind("ALT + Escape", function() sw("cancel"); hl.dispatch(hl.dsp.submap("reset")) end)
     hl.bind("Escape", function() sw("cancel"); hl.dispatch(hl.dsp.submap("reset")) end)
 end)
+-- Letting go of Alt = jump. These live OUTSIDE the submap: Alt goes down before the submap
+-- begins, so a release bind inside it is never matched. transparent: the Tab bind must not
+-- shadow them. The submap check runs inside Hyprland, so even a very fast tap is caught.
+local function done()
+    if hl.get_current_submap() ~= "alttab" then return end
+    sw("accept"); hl.dispatch(hl.dsp.submap("reset"))
+end
+for _, key in ipairs({ "Alt_L", "Alt_R" }) do
+    hl.bind(key, done, { release = true, ignore_mods = true, non_consuming = true,
+        transparent = true, submap_universal = true })
+end
 hl.bind("ALT + Tab", function() sw("next"); hl.dispatch(hl.dsp.submap("alttab")) end,
     { description = "Windows: Switch window (hold Alt, like Windows)" })
 hl.bind("ALT + SHIFT + Tab", function() sw("prev"); hl.dispatch(hl.dsp.submap("alttab")) end,

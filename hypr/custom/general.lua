@@ -10,3 +10,25 @@ hl.config({
         no_warps = true
     }
 })
+
+-- Maximize button in Chromium / Electron apps (Brave, Antigravity...): Hyprland always tells
+-- Wayland apps "you are maximized", so after one click the app thinks there is nothing left
+-- to ask for and the button goes dead. After every maximize change, report "fullscreen" for a
+-- moment and then take it back: the app re-reads its state and the next click works.
+local nudging = {}
+hl.on("window.fullscreen", function(w)
+    if not w or nudging[w.address] or w.fullscreen == 2 or w.fullscreen_client == 2 then return end
+    local address, mode = w.address, w.fullscreen
+    local function client(value)
+        hl.dispatch(hl.dsp.window.fullscreen_state({ internal = mode, client = value,
+            action = "set", window = "address:" .. address }))
+    end
+    nudging[address] = true
+    hl.timer(function()
+        client(2)
+        hl.timer(function()
+            client(mode)
+            nudging[address] = nil
+        end, { timeout = 80, type = "oneshot" })
+    end, { timeout = 80, type = "oneshot" })
+end)

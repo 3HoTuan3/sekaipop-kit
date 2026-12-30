@@ -47,8 +47,7 @@ ShellRoot {
         }
         step(-1)
     }
-    // Called by Hyprland (Alt released) and by this window's own key handler, whichever
-    // comes first; the second finds nothing open and does nothing.
+    // Called by Hyprland when Alt is released, and by Enter / Space / click in the popup.
     function accept(listReady) {
         if (!listReady && lister.running) { pendingAccept = true; return }
         if (!shown) {
@@ -58,7 +57,15 @@ ShellRoot {
         }
         const w = wins[sel]
         hide()
-        if (w) Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + w.address + "\" })")
+        if (w) { jumpTo = w.address; jump.restart() }
+    }
+    // Focus only after the popup is gone: while it still holds the keyboard, closing it
+    // hands focus back to the old window and the switch is lost.
+    property string jumpTo: ""
+    Timer {
+        id: jump
+        interval: 60
+        onTriggered: Hyprland.dispatch("hl.dsp.focus({ window = \"address:" + root.jumpTo + "\" })")
     }
     function hide() {
         const was = shown
@@ -122,8 +129,7 @@ ShellRoot {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "alttab"
-        // Takes the keyboard while open so letting go of Alt reaches it even if
-        // Hyprland's release bind does not fire.
+        // Takes the keyboard while open (Escape, arrows, Enter).
         WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
         readonly property int tileW: 260
@@ -135,10 +141,6 @@ ShellRoot {
         Item {
             id: keys
             focus: true
-            Keys.onReleased: event => {
-                if (event.key === Qt.Key_Alt || event.key === Qt.Key_AltGr || event.key === Qt.Key_Meta)
-                    root.accept()
-            }
             Keys.onPressed: event => {
                 if (event.key === Qt.Key_Escape) root.hide()
                 else if (event.key === Qt.Key_Backtab) root.step(-1)
