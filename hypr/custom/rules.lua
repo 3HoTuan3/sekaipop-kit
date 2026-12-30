@@ -14,3 +14,7 @@ hl.window_rule({ match = { fullscreen = true }, idle_inhibit = "fullscreen" })
 -- Discord -> 7, Strawberry -> 9
 hl.window_rule({ match = { class = "^(discord|vesktop)$" }, workspace = "7" })
 hl.window_rule({ match = { class = "^(strawberry)$" }, workspace = "9" })
+
+-- Glass for the shell's "Smooth" style: blur behind its translucent panels. The other
+-- styles are opaque, so this changes nothing for them.
+hl.layer_rule({ match = { namespace = "^(quickshell|sekaipop-dock|sekaipop-quickpanel|sekaipop-smooth)$" }, blur = true, blur_popups = true, ignore_alpha = 0.5 })

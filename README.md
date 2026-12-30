@@ -140,3 +140,10 @@ Nguồn của theme SDDM và icon nằm trong [NOTICE.md](NOTICE.md).
 ## Giấy phép
 
 [GPL-3.0](LICENSE), giống SekaiPop. Dự án fan không chính thức, không liên kết với SEGA, Colorful Palette hay Crypton Future Media.
+
+## Kiểu Smooth
+
+Chọn ở Settings → Thanh trên → Kiểu → **Smooth** (lấy cảm hứng từ [fursonek/smooth](https://github.com/fursonek/smooth), viết lại, không chép mã).
+
+- Thanh trên dạng đảo kính: workspace, CPU/RAM (bấm xem chi tiết), mạng (tốc độ, chọn Wi-Fi), khay, thời tiết, bảng cài nhanh.
+- Settings có cột mục bên trái và chữ tiếng Việt kèm giải thích.
